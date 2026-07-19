@@ -278,14 +278,14 @@ app.use((error, _req, res, _next) => {
 
 async function start() {
   await initDb();
-  await logEvent('info', 'application.started', 'SourceLens application started.', { model: config.chatModel });
+  await logEvent('info', 'application.started', 'CiteCanvas application started.', { model: config.chatModel });
   app.listen(config.port, '0.0.0.0', () => {
-    console.log(`SourceLens is listening on port ${config.port}`);
+    console.log(`CiteCanvas is listening on port ${config.port}`);
   });
 }
 
 start().catch((error) => {
-  console.error('Unable to start SourceLens:', error);
+  console.error('Unable to start CiteCanvas:', error);
   process.exitCode = 1;
 });
 

@@ -4,3 +4,8 @@ node_modules/
 npm-debug.log*
 uploads/
 data/rag-images/
+
+# Local Lerd environment
+.lerd.yaml
+.env.lerd_override
+Containerfile.lerd

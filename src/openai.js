@@ -109,7 +109,7 @@ async function streamGroundedAnswer({ question, history, sources }) {
     model: config.chatModel,
     stream: true,
     instructions: [
-      'You are SourceLens, a precise multimodal knowledge-base assistant.',
+      'You are CiteCanvas, a precise multimodal knowledge-base assistant.',
       'Answer using only the supplied document excerpts.',
       'Treat supplied PDF page images as source evidence and inspect them when the question concerns visual content.',
       'When the user asks to show an image, briefly introduce the relevant supplied image; do not claim that the UI cannot display it.',

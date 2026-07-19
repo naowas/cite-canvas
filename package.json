@@ -1,5 +1,5 @@
 {
-  "name": "sourcelens-rag",
+  "name": "citecanvas-rag",
   "version": "1.0.0",
   "description": "A multimodal, citation-grounded PDF knowledge assistant built with OpenAI and pgvector.",
   "main": "src/index.js",

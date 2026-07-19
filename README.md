@@ -1,8 +1,8 @@
-# SourceLens
+# CiteCanvas
 
-SourceLens is a multimodal, citation-grounded PDF knowledge assistant. It searches document text, diagrams, screenshots, charts, and scanned pages; streams answers in a responsive chat interface; and keeps the original page evidence visible beside every answer.
+CiteCanvas is a multimodal, citation-grounded PDF knowledge assistant. It searches document text, diagrams, screenshots, charts, and scanned pages; streams answers in a responsive chat interface; and keeps the original page evidence visible beside every answer.
 
-The name reflects the product’s purpose: **Source** for grounded, traceable evidence and **Lens** for understanding both written and visual document content.
+The name reflects the product’s purpose: **Cite** for grounded, traceable evidence and **Canvas** for understanding the complete document surface—text, diagrams, screenshots, charts, and scans.
 
 ## Features
 
@@ -29,7 +29,100 @@ PDF upload
 Question → contextual retrieval → relevant text and page images → streamed answer
 ```
 
-SourceLens sends only retrieved page images to the answer model instead of attaching an entire PDF to every request. This keeps answers focused and controls multimodal token usage.
+CiteCanvas sends only retrieved page images to the answer model instead of attaching an entire PDF to every request. This keeps answers focused and controls multimodal token usage.
+
+## RAG architecture
+
+### 1. Document ingestion
+
+Each upload is hashed with SHA-256 before processing. The hash is unique in `rag_documents`, which prevents indexing the exact same file twice. A single in-process ingestion queue serializes document jobs so large embedding batches do not compete with each other.
+
+The text pipeline performs the following operations:
+
+1. `pdf-parse` extracts text while preserving the PDF page number.
+2. Null bytes and excessive whitespace are removed before storage.
+3. Each page is split into approximately `CHUNK_SIZE` characters.
+4. Chunk boundaries prefer paragraphs, sentences, punctuation, and finally whitespace.
+5. `CHUNK_OVERLAP` characters are repeated between neighboring chunks to preserve cross-boundary context.
+6. Chunks shorter than 40 characters are ignored.
+7. Embeddings are generated in batches of 64 and inserted into PostgreSQL.
+
+Chunk metadata retains `document_id`, `page_number`, and a stable document-wide `chunk_index`. This makes every retrieved passage traceable to the original PDF page.
+
+### 2. Multimodal indexing
+
+Text extraction alone cannot represent diagrams, screenshots, charts, or scanned pages. CiteCanvas builds a parallel visual index:
+
+- `off` disables visual processing.
+- `auto` selects pages containing embedded images, scan-like pages with little extracted text, and pages containing terms such as “figure,” “diagram,” “chart,” or “screenshot.”
+- `all` analyzes every page up to the configured limit.
+
+Selected pages are rendered to PNG at `PDF_IMAGE_WIDTH`. The chat model receives the rendered page and its extracted text, then produces a retrieval-oriented description containing visible labels, relationships, tables, chart details, and OCR text. That description is normalized, embedded, and stored as another `rag_chunks` record linked to `rag_images`.
+
+The index therefore uses one shared vector space:
+
+```text
+text paragraph ──────┐
+                     ├── text embedding ──> VECTOR(1536)
+visual description ──┘
+```
+
+The original PNG is retained for answer-time inspection; the generated description is used for semantic retrieval.
+
+### 3. Embeddings and vector index
+
+The default `text-embedding-3-small` configuration produces 1,536-dimensional vectors. PostgreSQL stores them in a `VECTOR(1536)` column and creates an HNSW index with cosine-distance operator support:
+
+```sql
+CREATE INDEX rag_chunks_embedding_hnsw
+ON rag_chunks USING hnsw (embedding vector_cosine_ops);
+```
+
+At query time, cosine similarity is calculated as:
+
+```text
+similarity = 1 - cosine_distance(chunk_embedding, question_embedding)
+```
+
+In pgvector SQL, this is `1 - (embedding <=> query_vector)`. Results below `MIN_SIMILARITY` are discarded, and the best `RETRIEVAL_LIMIT` chunks are returned in distance order.
+
+### 4. Contextual retrieval
+
+Normal questions are embedded directly. Short visual follow-ups—such as “show the image” or “open that wiring diagram”—are expanded with recent conversation text before embedding. The previous assistant response’s visual sources are also pinned ahead of newly retrieved results. This prevents an underspecified follow-up from drifting to unrelated pages.
+
+Retrieved rows are hydrated with:
+
+- Document name and page number
+- Text or vision-generated content
+- Cosine similarity
+- Visual-source type
+- The original rendered page image when available
+
+The current retriever is dense-vector-only. It does not yet combine BM25 keyword search, metadata filtering, cross-encoder reranking, or reciprocal-rank fusion.
+
+### 5. Grounded generation
+
+The answer prompt contains numbered excerpts in retrieval order. Up to `MAX_ANSWER_IMAGES` unique page images are appended as multimodal inputs and explicitly associated with their source number. The model is instructed to:
+
+- Answer only from supplied evidence
+- Cite factual claims using `[1]`, `[2]`, and similar source numbers
+- Inspect supplied page images for visual questions
+- State when the retrieved evidence is insufficient
+- Never invent a source, page, policy, or fact
+
+The Responses API streams output text to the browser with server-sent events. After completion, the answer, public citation metadata, token usage, model, and latency are persisted to the conversation.
+
+### 6. Retrieval and grounding boundaries
+
+RAG reduces unsupported answers but does not guarantee correctness. Important limitations include:
+
+- Retrieval can miss relevant content when terminology differs significantly from the indexed text.
+- Vision descriptions can omit small labels or misread dense diagrams.
+- Character-based chunks do not understand document sections as deeply as structure-aware parsing.
+- HNSW search is approximate and may trade a small amount of recall for speed.
+- A retrieved source can be relevant overall without supporting every sentence in an answer.
+
+Production deployments should maintain an evaluation set containing real questions, expected pages, and reference answers. Useful measurements include retrieval hit rate at `k`, citation precision, answer faithfulness, refusal correctness, latency, and tokens per answered question.
 
 ## Technology
 
@@ -42,7 +135,7 @@ SourceLens sends only retrieved page images to the answer model instead of attac
 
 ## Requirements
 
-Before installing SourceLens, have the following available:
+Before installing CiteCanvas, have the following available:
 
 - Node.js 22 or newer
 - npm
@@ -50,15 +143,13 @@ Before installing SourceLens, have the following available:
 - An OpenAI API key
 - A vision-capable chat model and a 1,536-dimension embedding model
 
-Podman and Lerd are optional; the repository includes configuration for the existing Lerd development environment.
-
 ## Standard installation
 
 ### 1. Get the project
 
 ```bash
-git clone <repository-url> sourcelens
-cd sourcelens
+git clone <repository-url> citecanvas
+cd citecanvas
 npm install
 ```
 
@@ -75,17 +166,17 @@ OPENAI_API_KEY=your_openai_api_key
 
 DB_HOST=127.0.0.1
 DB_PORT=5432
-DB_DATABASE=sourcelens
+DB_DATABASE=citecanvas
 DB_USERNAME=postgres
 DB_PASSWORD=your_password
 ```
 
-The configured PostgreSQL user must be able to create or access the `vector` extension. SourceLens creates its tables, indexes, and extension during application startup.
+The configured PostgreSQL user must be able to create or access the `vector` extension. CiteCanvas creates its tables, indexes, and extension during application startup.
 
 Alternatively, provide one connection string:
 
 ```dotenv
-DATABASE_URL=postgresql://postgres:password@127.0.0.1:5432/sourcelens
+DATABASE_URL=postgresql://postgres:password@127.0.0.1:5432/citecanvas
 ```
 
 ### 3. Build the interface
@@ -96,51 +187,13 @@ npm run build
 
 This compiles [src/styles.css](src/styles.css) into the production asset at `public/styles.css`.
 
-### 4. Start SourceLens
+### 4. Start CiteCanvas
 
 ```bash
 npm start
 ```
 
 Open [http://localhost:3000](http://localhost:3000).
-
-## Lerd installation
-
-This repository already includes `Containerfile.lerd` and `.lerd.yaml` for a custom Node.js container.
-
-1. Install or start a PostgreSQL service with pgvector in Lerd.
-2. Copy `.env.example` to `.env` and add `OPENAI_API_KEY`.
-3. Use the internal Lerd PostgreSQL hostname in `.env`:
-
-```dotenv
-DB_HOST=lerd-postgres-pgvector
-DB_PORT=5432
-DB_DATABASE=lerd
-DB_USERNAME=postgres
-DB_PASSWORD=lerd
-```
-
-4. Install dependencies and build the CSS:
-
-```bash
-npm install
-npm run build
-```
-
-5. Link and start the site:
-
-```bash
-lerd link
-lerd restart nodejs-rag-chatbot
-```
-
-Open [http://sourcelens.test](http://sourcelens.test). The former `nodejs-rag-chatbot.test` domain remains available as a compatibility alias in this checkout.
-
-For a host-side PostgreSQL client in the current Lerd setup, use:
-
-```text
-postgresql://postgres:lerd@127.0.0.1:5433/lerd
-```
 
 ## Development
 
@@ -175,11 +228,11 @@ Available scripts:
 3. Wait until its status changes from processing to ready.
 4. Review its page, section, and visual counts.
 
-Indexing time depends on PDF length, visual-page count, OpenAI rate limits, and model latency. SourceLens keeps newly uploaded revisions separate, so an older ready document remains searchable until you remove it.
+Indexing time depends on PDF length, visual-page count, OpenAI rate limits, and model latency. CiteCanvas keeps newly uploaded revisions separate, so an older ready document remains searchable until you remove it.
 
 ### Ask questions
 
-Enter a question in the composer. SourceLens retrieves relevant text and visual descriptions, supplies the strongest page images to the answer model, and streams a response with numbered citations.
+Enter a question in the composer. CiteCanvas retrieves relevant text and visual descriptions, supplies the strongest page images to the answer model, and streams a response with numbered citations.
 
 Useful question styles include:
 
@@ -249,6 +302,33 @@ Changing to an embedding model with a different vector dimension requires a data
 
 For production, place `data/rag-images/` on persistent storage and protect the application with authentication before exposing it publicly.
 
+## Database model
+
+| Table | Responsibility |
+| --- | --- |
+| `rag_documents` | Upload identity, SHA-256 hash, indexing status, progress, and counts |
+| `rag_images` | Rendered page paths, dimensions, MIME type, and vision descriptions |
+| `rag_chunks` | Page-aware text/visual chunks and 1,536-dimensional embeddings |
+| `rag_conversations` | Conversation titles and timestamps |
+| `rag_messages` | User/assistant content, citations, model, tokens, and latency |
+| `rag_usage_events` | Chat, embedding, and vision usage measurements |
+| `rag_app_logs` | Privacy-conscious operational events and metadata |
+
+Foreign keys cascade document deletion to chunks and image metadata. The corresponding image directory is removed from disk by the application. If the process restarts while a document is queued or processing, the record is marked failed so it can be retried explicitly rather than appearing permanently stuck.
+
+## RAG tuning guide
+
+Tune retrieval with a representative question set rather than changing values from a single example:
+
+- Increase `CHUNK_SIZE` when answers require more surrounding context; decrease it when pages contain many unrelated topics.
+- Increase `CHUNK_OVERLAP` when important statements frequently cross chunk boundaries. Excessive overlap creates near-duplicate results and additional embedding cost.
+- Increase `RETRIEVAL_LIMIT` when answers require evidence from several pages. Larger contexts increase answer latency and can introduce distracting sources.
+- Raise `MIN_SIMILARITY` to improve precision and refusal behavior; lower it to improve recall for vocabulary-mismatched questions.
+- Use `PDF_IMAGE_MODE=all` for visually dense manuals after measuring the additional vision cost.
+- Increase `MAX_ANSWER_IMAGES` only when questions genuinely require comparing several pages.
+
+After changing the embedding model, embedding dimensions, chunking policy, or visual-description prompt, re-index documents and rerun retrieval evaluations. Existing vectors are not comparable across embedding models.
+
 ## Verification
 
 Run the full local verification sequence:
@@ -265,17 +345,11 @@ Expected health response:
 {"ok":true,"openaiConfigured":true}
 ```
 
-For the configured Lerd site:
-
-```bash
-curl http://sourcelens.test/api/health
-```
-
 ## Troubleshooting
 
 ### `OPENAI_API_KEY is not configured`
 
-Add the key to `.env` and restart SourceLens.
+Add the key to `.env` and restart CiteCanvas.
 
 ### PostgreSQL cannot find `vector`
 
@@ -283,7 +357,7 @@ Use a PostgreSQL installation that includes pgvector and ensure the configured u
 
 ### A PDF contains no searchable content
 
-Keep `PDF_IMAGE_MODE=auto` or `all`. SourceLens renders scan-like pages and uses vision analysis to create searchable descriptions and OCR text.
+Keep `PDF_IMAGE_MODE=auto` or `all`. CiteCanvas renders scan-like pages and uses vision analysis to create searchable descriptions and OCR text.
 
 ### `invalid byte sequence for encoding "UTF8": 0x00`
 

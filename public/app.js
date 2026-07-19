@@ -271,7 +271,7 @@ function addMessage(role, content = '', options = {}) {
 
 function newChat() {
   state.activeConversationId = null;
-  elements.conversationTitle.textContent = 'Ask SourceLens';
+  elements.conversationTitle.textContent = 'Ask CiteCanvas';
   elements.messages.innerHTML = '';
   elements.welcome.hidden = false;
   renderConversations();

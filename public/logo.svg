@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title desc">
-  <title id="title">SourceLens</title>
+  <title id="title">CiteCanvas</title>
   <desc id="desc">A document viewed through a magnifying lens</desc>
   <defs>
     <linearGradient id="surface" x1="10" y1="7" x2="54" y2="57" gradientUnits="userSpaceOnUse">
