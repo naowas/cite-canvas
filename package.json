@@ -1,0 +1,27 @@
+{
+  "name": "nodejs-rag-chatbot",
+  "version": "1.0.0",
+  "description": "A professional, source-grounded RAG assistant built with OpenAI and pgvector.",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "test": "node --test"
+  },
+  "keywords": [
+    "rag",
+    "openai",
+    "pgvector"
+  ],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "dotenv": "^17.4.2",
+    "express": "^5.2.1",
+    "multer": "^2.2.0",
+    "openai": "^6.48.0",
+    "pdf-parse": "^2.4.5",
+    "pg": "^8.22.0",
+    "uuid": "^14.0.1"
+  }
+}

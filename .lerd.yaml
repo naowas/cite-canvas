@@ -1,0 +1,4 @@
+domains:
+  - nodejs-rag-chatbot
+container:
+  port: 3000

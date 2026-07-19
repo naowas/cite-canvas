@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#10162f">
+  <title>Atlas — Knowledge Assistant</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand-row">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M12 3 4.8 7.2v9.6L12 21l7.2-4.2V7.2L12 3Zm0 3.2 4.4 2.55L12 11.3 7.6 8.75 12 6.2Zm-5 5 3.6 2.1v4.3L7 15.5v-4.3Zm6.4 6.4v-4.3l3.6-2.1v4.3l-3.6 2.1Z"/></svg>
+        </div>
+        <div><strong>Atlas</strong><span>Knowledge assistant</span></div>
+        <button class="icon-button sidebar-close" id="sidebarClose" aria-label="Close sidebar">×</button>
+      </div>
+
+      <nav class="sidebar-tabs" aria-label="Workspace navigation">
+        <button class="sidebar-tab active" data-sidebar-tab="sources">
+          <svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5v-16Zm0 0V19"/></svg>
+          Sources <span id="documentCount">0</span>
+        </button>
+        <button class="sidebar-tab" data-sidebar-tab="chats">
+          <svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-8 8H5l-3 2 1-5a9 9 0 1 1 18-5Z"/></svg>
+          Chats <span id="conversationCount">0</span>
+        </button>
+      </nav>
+
+      <section class="sidebar-panel active" data-sidebar-panel="sources">
+        <section class="knowledge-head">
+          <div><p class="eyebrow">Knowledge base</p><h2>Your sources</h2></div>
+        </section>
+
+      <label class="upload-zone" id="uploadZone" for="fileInput">
+        <input id="fileInput" type="file" accept="application/pdf,.pdf" hidden>
+        <span class="upload-icon">
+          <svg viewBox="0 0 24 24"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>
+        </span>
+        <strong>Add a PDF</strong>
+        <span>Drop a file or browse · up to 100 MB</span>
+      </label>
+      <div class="upload-progress" id="uploadProgress" hidden><span></span></div>
+
+        <div class="document-list" id="documentList"></div>
+      </section>
+
+      <section class="sidebar-panel" data-sidebar-panel="chats">
+        <section class="knowledge-head history-head">
+          <div><p class="eyebrow">Chat history</p><h2>Recent conversations</h2></div>
+          <button class="mini-new-chat" id="sidebarNewChat" aria-label="Start a new chat">+</button>
+        </section>
+        <div class="history-list" id="historyList"></div>
+      </section>
+
+      <div class="sidebar-foot">
+        <div class="status-dot" id="apiStatus"></div>
+        <div><strong id="statusTitle">Checking systems</strong><span id="statusCopy">Connecting to services…</span></div>
+      </div>
+    </aside>
+
+    <main class="chat-panel">
+      <header class="topbar">
+        <button class="icon-button menu-button" id="menuButton" aria-label="Open knowledge base">
+          <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
+        <div class="assistant-title">
+          <span class="assistant-avatar">A</span>
+          <div><strong id="conversationTitle">Ask Atlas</strong><span><i></i> Grounded in your documents</span></div>
+        </div>
+        <button class="text-button activity-button" id="activityButton">
+          <svg viewBox="0 0 24 24"><path d="M4 18V9m5 9V5m6 13v-7m5 7V3"/></svg> Activity
+        </button>
+        <button class="text-button" id="newChatButton">
+          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg> New chat
+        </button>
+      </header>
+
+      <div class="conversation" id="conversation">
+        <section class="welcome" id="welcome">
+          <div class="welcome-orbit"><span>A</span></div>
+          <p class="eyebrow">Your documents, made conversational</p>
+          <h1>Find the answer.<br><em>Keep the evidence.</em></h1>
+          <p class="welcome-copy">Ask a question and Atlas will search your knowledge base, compose a clear response, and cite the exact pages it used.</p>
+          <div class="suggestion-grid">
+            <button class="suggestion" data-question="Summarize the most important ideas in the knowledge base.">
+              <span class="suggestion-icon lavender">✦</span><span><strong>Give me the big picture</strong><small>Summarize the most important ideas</small></span><b>→</b>
+            </button>
+            <button class="suggestion" data-question="What procedures or step-by-step instructions are documented?">
+              <span class="suggestion-icon mint">✓</span><span><strong>Find a procedure</strong><small>Surface step-by-step instructions</small></span><b>→</b>
+            </button>
+            <button class="suggestion" data-question="What important warnings, limitations, or requirements should I know?">
+              <span class="suggestion-icon amber">!</span><span><strong>Spot important details</strong><small>Find warnings and requirements</small></span><b>→</b>
+            </button>
+          </div>
+        </section>
+        <div class="messages" id="messages"></div>
+      </div>
+
+      <footer class="composer-wrap">
+        <form class="composer" id="chatForm">
+          <textarea id="questionInput" rows="1" maxlength="4000" placeholder="Ask anything about your documents…" aria-label="Your question"></textarea>
+          <div class="composer-bottom">
+            <span><kbd>Enter</kbd> to send · <kbd>Shift</kbd> + <kbd>Enter</kbd> for a new line</span>
+            <button type="submit" id="sendButton" aria-label="Send question">
+              <svg viewBox="0 0 24 24"><path d="m5 12 14-7-4 14-3-6-7-1Zm7 1 7-8"/></svg>
+            </button>
+          </div>
+        </form>
+        <p class="disclaimer">Atlas answers from uploaded sources. Verify important decisions against the cited pages.</p>
+      </footer>
+    </main>
+  </div>
+  <div class="drawer-backdrop" id="drawerBackdrop" hidden></div>
+  <aside class="activity-drawer" id="activityDrawer" aria-label="Activity and token usage" aria-hidden="true">
+    <header class="drawer-head">
+      <div><p class="eyebrow">Observability</p><h2>Activity & usage</h2></div>
+      <button class="icon-button" id="activityClose" aria-label="Close activity panel">×</button>
+    </header>
+    <section class="usage-grid">
+      <article><span>Total tokens</span><strong id="usageTotal">0</strong><small>Last 30 days</small></article>
+      <article><span>API requests</span><strong id="usageRequests">0</strong><small>Chat + embedding</small></article>
+      <article><span>Input tokens</span><strong id="usageInput">0</strong><small id="usageCached">0 cached</small></article>
+      <article><span>Output tokens</span><strong id="usageOutput">0</strong><small id="usageLatency">0 ms average</small></article>
+    </section>
+    <section class="usage-section">
+      <div class="section-title"><h3>Usage by model</h3><span>30 days</span></div>
+      <div class="model-usage" id="modelUsage"></div>
+    </section>
+    <section class="usage-section log-section">
+      <div class="section-title"><h3>Application log</h3><button id="refreshActivity">Refresh</button></div>
+      <div class="log-list" id="logList"></div>
+    </section>
+  </aside>
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+  <script src="/app.js" defer></script>
+</body>
+</html>
