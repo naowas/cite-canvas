@@ -4,7 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#10162f">
-  <title>Atlas — Knowledge Assistant</title>
+  <title>SourceLens — Visual Knowledge Assistant</title>
+  <link rel="icon" type="image/svg+xml" href="/logo.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -14,10 +15,8 @@
   <div class="app-shell">
     <aside class="sidebar" id="sidebar">
       <div class="brand-row">
-        <div class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24"><path d="M12 3 4.8 7.2v9.6L12 21l7.2-4.2V7.2L12 3Zm0 3.2 4.4 2.55L12 11.3 7.6 8.75 12 6.2Zm-5 5 3.6 2.1v4.3L7 15.5v-4.3Zm6.4 6.4v-4.3l3.6-2.1v4.3l-3.6 2.1Z"/></svg>
-        </div>
-        <div><strong>Atlas</strong><span>Knowledge assistant</span></div>
+        <div class="brand-mark" aria-hidden="true"><img src="/logo.svg" alt=""></div>
+        <div><strong>SourceLens</strong><span>Visual knowledge assistant</span></div>
         <button class="icon-button sidebar-close" id="sidebarClose" aria-label="Close sidebar">×</button>
       </div>
 
@@ -70,8 +69,7 @@
           <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
         </button>
         <div class="assistant-title">
-          <span class="assistant-avatar">A</span>
-          <div><strong id="conversationTitle">Ask Atlas</strong><span><i></i> Grounded in your documents</span></div>
+          <div><strong id="conversationTitle">Ask SourceLens</strong><span><i></i> Text + visual document intelligence</span></div>
         </div>
         <button class="text-button activity-button" id="activityButton">
           <svg viewBox="0 0 24 24"><path d="M4 18V9m5 9V5m6 13v-7m5 7V3"/></svg> Activity
@@ -83,16 +81,15 @@
 
       <div class="conversation" id="conversation">
         <section class="welcome" id="welcome">
-          <div class="welcome-orbit"><span>A</span></div>
           <p class="eyebrow">Your documents, made conversational</p>
           <h1>Find the answer.<br><em>Keep the evidence.</em></h1>
-          <p class="welcome-copy">Ask a question and Atlas will search your knowledge base, compose a clear response, and cite the exact pages it used.</p>
+          <p class="welcome-copy">Ask across text, diagrams, screenshots, and scanned pages. SourceLens answers with the evidence visible right inside the conversation.</p>
           <div class="suggestion-grid">
             <button class="suggestion" data-question="Summarize the most important ideas in the knowledge base.">
               <span class="suggestion-icon lavender">✦</span><span><strong>Give me the big picture</strong><small>Summarize the most important ideas</small></span><b>→</b>
             </button>
-            <button class="suggestion" data-question="What procedures or step-by-step instructions are documented?">
-              <span class="suggestion-icon mint">✓</span><span><strong>Find a procedure</strong><small>Surface step-by-step instructions</small></span><b>→</b>
+            <button class="suggestion" data-question="Show me the most useful diagrams and explain what they contain.">
+              <span class="suggestion-icon mint">▧</span><span><strong>Explore visual sources</strong><small>Open diagrams and screenshots inline</small></span><b>→</b>
             </button>
             <button class="suggestion" data-question="What important warnings, limitations, or requirements should I know?">
               <span class="suggestion-icon amber">!</span><span><strong>Spot important details</strong><small>Find warnings and requirements</small></span><b>→</b>
@@ -112,7 +109,7 @@
             </button>
           </div>
         </form>
-        <p class="disclaimer">Atlas answers from uploaded sources. Verify important decisions against the cited pages.</p>
+        <p class="disclaimer">SourceLens answers from uploaded sources. Verify important decisions against the cited pages.</p>
       </footer>
     </main>
   </div>
@@ -137,6 +134,15 @@
       <div class="log-list" id="logList"></div>
     </section>
   </aside>
+  <div class="image-viewer" id="imageViewer" role="dialog" aria-modal="true" aria-labelledby="imageViewerTitle" hidden>
+    <section class="image-viewer-panel">
+      <header class="image-viewer-head">
+        <div><strong id="imageViewerTitle">Document visual</strong><span id="imageViewerMeta"></span></div>
+        <button class="image-viewer-close" id="imageViewerClose" aria-label="Close image viewer">×</button>
+      </header>
+      <div class="image-viewer-canvas"><img id="imageViewerImage" alt="Expanded PDF page"></div>
+    </section>
+  </div>
   <div class="toast-stack" id="toastStack" aria-live="polite"></div>
   <script src="/app.js" defer></script>
 </body>

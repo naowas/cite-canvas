@@ -42,8 +42,8 @@ async function getConversation(id) {
 
 async function getRecentHistory(id, limit = 8) {
   const { rows } = await pool.query(`
-    SELECT role, content FROM (
-      SELECT id, role, content, created_at
+    SELECT role, content, sources FROM (
+      SELECT id, role, content, sources, created_at
       FROM rag_messages WHERE conversation_id = $1
       ORDER BY created_at DESC, id DESC LIMIT $2
     ) recent ORDER BY created_at, id

@@ -19,6 +19,10 @@ const elements = {
   sendButton: document.querySelector('#sendButton'),
   activityDrawer: document.querySelector('#activityDrawer'),
   drawerBackdrop: document.querySelector('#drawerBackdrop'),
+  imageViewer: document.querySelector('#imageViewer'),
+  imageViewerImage: document.querySelector('#imageViewerImage'),
+  imageViewerTitle: document.querySelector('#imageViewerTitle'),
+  imageViewerMeta: document.querySelector('#imageViewerMeta'),
   toastStack: document.querySelector('#toastStack'),
 };
 
@@ -48,18 +52,33 @@ function inlineMarkdown(value) {
 function renderMarkdown(value) {
   const lines = String(value).split('\n');
   let html = '';
-  let inList = false;
+  let listType = null;
+  const closeList = () => {
+    if (listType) html += `</${listType}>`;
+    listType = null;
+  };
   for (const line of lines) {
+    const heading = line.match(/^\s*(#{1,3})\s+(.+)/);
     const listMatch = line.match(/^\s*[-*]\s+(.+)/);
+    const orderedMatch = line.match(/^\s*\d+[.)]\s+(.+)/);
+    if (heading) {
+      closeList();
+      const level = Math.min(3, heading[1].length + 1);
+      html += `<h${level}>${inlineMarkdown(heading[2])}</h${level}>`;
+      continue;
+    }
     if (listMatch) {
-      if (!inList) { html += '<ul>'; inList = true; }
+      if (listType !== 'ul') { closeList(); html += '<ul>'; listType = 'ul'; }
       html += `<li>${inlineMarkdown(listMatch[1])}</li>`;
+    } else if (orderedMatch) {
+      if (listType !== 'ol') { closeList(); html += '<ol>'; listType = 'ol'; }
+      html += `<li>${inlineMarkdown(orderedMatch[1])}</li>`;
     } else {
-      if (inList) { html += '</ul>'; inList = false; }
+      closeList();
       if (line.trim()) html += `<p>${inlineMarkdown(line)}</p>`;
     }
   }
-  if (inList) html += '</ul>';
+  closeList();
   return html;
 }
 
@@ -81,7 +100,10 @@ function relativeTime(value) {
 }
 
 function documentMeta(doc) {
-  if (doc.status === 'ready') return `${doc.page_count} pages · ${doc.chunk_count} sections`;
+  if (doc.status === 'ready') {
+    const images = Number(doc.image_count) > 0 ? ` · ${doc.image_count} visuals` : '';
+    return `${doc.page_count} pages · ${doc.chunk_count} sections${images}`;
+  }
   if (doc.status === 'failed') return doc.error || 'Indexing failed';
   if (doc.chunk_count > 0) return `Indexing ${doc.processed_chunks}/${doc.chunk_count}`;
   return doc.status === 'queued' ? 'Waiting to index' : 'Reading PDF…';
@@ -174,7 +196,11 @@ async function uploadFile(file) {
     const response = await fetch('/api/documents', { method: 'POST', body });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Upload failed.');
-    toast(data.duplicate ? 'This exact PDF is already indexed.' : `${file.name} is being indexed.`);
+    toast(data.duplicate
+      ? 'This exact PDF is already indexed.'
+      : data.reindexed
+        ? `${file.name} is being upgraded with visual search.`
+        : `${file.name} is being indexed.`);
     await loadDocuments();
   } catch (error) {
     toast(error.message, 'error');
@@ -194,9 +220,38 @@ function usageMarkup(usage = {}, latencyMs = null) {
 
 function sourceMarkup(sources = []) {
   if (!sources.length) return '';
-  return `<div class="source-strip">${sources.map((source) => `
-    <span class="source-chip" title="${escapeHtml(source.excerpt)}">[${source.number}] ${escapeHtml(source.name)} · p. ${source.page}</span>
-  `).join('')}</div>`;
+  return `<div class="source-strip"><span class="source-label">Sources</span>${sources.map((source) => (
+    source.imageUrl
+      ? `<button type="button" class="source-chip visual-source" data-view-image="${escapeHtml(source.imageUrl)}" data-image-name="${escapeHtml(source.name)}" data-image-page="${source.page}" title="${escapeHtml(source.excerpt)}">[${source.number}] ${escapeHtml(source.name)} · p. ${source.page}</button>`
+      : `<span class="source-chip" title="${escapeHtml(source.excerpt)}">[${source.number}] ${escapeHtml(source.name)} · p. ${source.page}</span>`
+  )).join('')}</div>`;
+}
+
+function visualGalleryMarkup(sources = []) {
+  const allVisuals = sources.filter((source, index, all) => (
+    source.imageUrl && all.findIndex((item) => item.imageUrl === source.imageUrl) === index
+  ));
+  const visuals = allVisuals.slice(0, 3);
+  if (!visuals.length) return '';
+  return `
+    <section class="visual-evidence" aria-label="Visual evidence">
+      <header class="visual-evidence-head">
+        <div>
+          <svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 15l4-4 3 3 2-2 7 7M15 9h.01"/></svg>
+          <strong>Visual evidence</strong>
+        </div>
+        <span>${visuals.length}${allVisuals.length > visuals.length ? ` of ${allVisuals.length}` : ''} ${allVisuals.length === 1 ? 'page' : 'pages'}</span>
+      </header>
+      <div class="visual-grid">
+        ${visuals.map((source) => `
+          <button type="button" class="visual-card group" data-view-image="${escapeHtml(source.imageUrl)}" data-image-name="${escapeHtml(source.name)}" data-image-page="${source.page}">
+            <span class="visual-card-toolbar"><span>Source [${source.number}]</span><svg viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></span>
+            <img src="${escapeHtml(source.imageUrl)}" alt="${escapeHtml(source.name)}, page ${source.page}" loading="lazy">
+            <footer><span>${escapeHtml(source.name)}</span><small>Page ${source.page}</small></footer>
+          </button>
+        `).join('')}
+      </div>
+    </section>`;
 }
 
 function addMessage(role, content = '', options = {}) {
@@ -204,11 +259,11 @@ function addMessage(role, content = '', options = {}) {
   const node = document.createElement('article');
   node.className = `message ${role}`;
   const body = content
-    ? `${renderMarkdown(content)}${sourceMarkup(options.sources)}${usageMarkup(options, options.latency_ms)}`
+    ? `${renderMarkdown(content)}${visualGalleryMarkup(options.sources)}${sourceMarkup(options.sources)}${usageMarkup(options, options.latency_ms)}`
     : '<div class="thinking"><i></i><i></i><i></i></div>';
   node.innerHTML = role === 'user'
     ? `<div class="message-body">${body}</div><div class="message-avatar">You</div>`
-    : `<div class="message-avatar">A</div><div class="message-body">${body}</div>`;
+    : `<div class="message-body">${body}</div>`;
   elements.messages.append(node);
   elements.conversation.scrollTop = elements.conversation.scrollHeight;
   return node;
@@ -216,7 +271,7 @@ function addMessage(role, content = '', options = {}) {
 
 function newChat() {
   state.activeConversationId = null;
-  elements.conversationTitle.textContent = 'Ask Atlas';
+  elements.conversationTitle.textContent = 'Ask SourceLens';
   elements.messages.innerHTML = '';
   elements.welcome.hidden = false;
   renderConversations();
@@ -303,7 +358,7 @@ async function askQuestion(question) {
         if (message.event === 'error') throw new Error(message.data.error);
       }
     }
-    bodyNode.innerHTML = `${renderMarkdown(answer)}${sourceMarkup(sources)}${usageMarkup(usage, usage.latencyMs)}`;
+    bodyNode.innerHTML = `${renderMarkdown(answer)}${visualGalleryMarkup(sources)}${sourceMarkup(sources)}${usageMarkup(usage, usage.latencyMs)}`;
     await Promise.all([loadConversations(), loadActivity()]);
   } catch (error) {
     bodyNode.innerHTML = `<p>${escapeHtml(error.message)}</p>`;
@@ -364,6 +419,22 @@ function closeActivity() {
   elements.drawerBackdrop.hidden = true;
 }
 
+function openImageViewer({ url, name, page }) {
+  elements.imageViewerImage.src = url;
+  elements.imageViewerTitle.textContent = name || 'Document visual';
+  elements.imageViewerMeta.textContent = page ? `PDF page ${page}` : 'PDF source';
+  elements.imageViewer.hidden = false;
+  document.body.style.overflow = 'hidden';
+  document.querySelector('#imageViewerClose').focus();
+}
+
+function closeImageViewer() {
+  if (elements.imageViewer.hidden) return;
+  elements.imageViewer.hidden = true;
+  elements.imageViewerImage.removeAttribute('src');
+  document.body.style.overflow = '';
+}
+
 document.querySelectorAll('[data-sidebar-tab]').forEach((button) => button.addEventListener('click', () => {
   document.querySelectorAll('[data-sidebar-tab]').forEach((tab) => tab.classList.toggle('active', tab === button));
   document.querySelectorAll('[data-sidebar-panel]').forEach((panel) => panel.classList.toggle('active', panel.dataset.sidebarPanel === button.dataset.sidebarTab));
@@ -405,6 +476,16 @@ elements.historyList.addEventListener('click', async (event) => {
   if (card) openConversation(card.dataset.conversation);
 });
 
+elements.messages.addEventListener('click', (event) => {
+  const target = event.target.closest('[data-view-image]');
+  if (!target) return;
+  openImageViewer({
+    url: target.dataset.viewImage,
+    name: target.dataset.imageName,
+    page: target.dataset.imagePage,
+  });
+});
+
 elements.chatForm.addEventListener('submit', (event) => {
   event.preventDefault();
   const question = elements.questionInput.value.trim();
@@ -427,9 +508,13 @@ document.querySelector('#sidebarNewChat').addEventListener('click', newChat);
 document.querySelector('#activityButton').addEventListener('click', openActivity);
 document.querySelector('#activityClose').addEventListener('click', closeActivity);
 document.querySelector('#drawerBackdrop').addEventListener('click', closeActivity);
+document.querySelector('#imageViewerClose').addEventListener('click', closeImageViewer);
+elements.imageViewer.addEventListener('click', (event) => { if (event.target === elements.imageViewer) closeImageViewer(); });
 document.querySelector('#refreshActivity').addEventListener('click', loadActivity);
 document.querySelector('#menuButton').addEventListener('click', () => elements.sidebar.classList.add('open'));
 document.querySelector('#sidebarClose').addEventListener('click', () => elements.sidebar.classList.remove('open'));
-document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeActivity(); });
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') { closeActivity(); closeImageViewer(); }
+});
 
 Promise.all([loadDocuments(), loadConversations(), checkHealth(), loadActivity()]);

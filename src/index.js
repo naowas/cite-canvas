@@ -15,6 +15,7 @@ const {
   addMessage, deleteConversation,
 } = require('./conversations');
 const { recordUsage, logEvent, getUsageSummary } = require('./observability');
+const { removeDocumentImages } = require('./images');
 
 const app = express();
 const upload = multer({
@@ -44,6 +45,21 @@ app.get('/api/documents', async (_req, res, next) => {
     res.json({ documents: await getDocuments() });
   } catch (error) {
     next(error);
+  }
+});
+
+app.get('/api/images/:id', async (req, res, next) => {
+  try {
+    const { rows } = await pool.query(`
+      SELECT storage_path, mime_type FROM rag_images WHERE id = $1
+    `, [req.params.id]);
+    const image = rows[0];
+    if (!image) return res.status(404).json({ error: 'Image not found.' });
+    res.type(image.mime_type);
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    return res.sendFile(image.storage_path);
+  } catch (error) {
+    return next(error);
   }
 });
 
@@ -106,9 +122,28 @@ app.post('/api/documents', upload.single('file'), async (req, res, next) => {
     const hash = createHash('sha256').update(await readFile(req.file.path)).digest('hex');
     const duplicate = await pool.query('SELECT * FROM rag_documents WHERE file_hash = $1', [hash]);
     if (duplicate.rows[0]) {
+      const existing = duplicate.rows[0];
+      const needsVisualUpgrade = config.pdfImageMode !== 'off' && !existing.visual_indexed;
+      if (existing.status === 'failed' || needsVisualUpgrade) {
+        await pool.query('DELETE FROM rag_chunks WHERE document_id = $1', [existing.id]);
+        await pool.query('DELETE FROM rag_images WHERE document_id = $1', [existing.id]);
+        await removeDocumentImages(existing.id).catch(() => {});
+        const { rows } = await pool.query(`
+          UPDATE rag_documents
+          SET original_name = $2, file_size = $3, status = 'queued', error = NULL,
+              page_count = 0, chunk_count = 0, image_count = 0, processed_chunks = 0,
+              embedding_model = $4, visual_indexed = FALSE, updated_at = NOW()
+          WHERE id = $1 RETURNING *
+        `, [existing.id, path.basename(req.file.originalname), req.file.size, config.embeddingModel]);
+        enqueueIngestion(existing.id, req.file.path);
+        await logEvent('info', 'document.reindexed', 'Existing PDF queued for visual reindexing.', {
+          documentId: existing.id, visualUpgrade: needsVisualUpgrade,
+        });
+        return res.status(202).json({ document: rows[0], reindexed: true });
+      }
       await unlink(req.file.path).catch(() => {});
-      await logEvent('warning', 'document.duplicate', 'Duplicate PDF upload skipped.', { documentId: duplicate.rows[0].id });
-      return res.json({ document: duplicate.rows[0], duplicate: true });
+      await logEvent('warning', 'document.duplicate', 'Duplicate PDF upload skipped.', { documentId: existing.id });
+      return res.json({ document: existing, duplicate: true });
     }
 
     const id = randomUUID();
@@ -134,6 +169,11 @@ app.delete('/api/documents/:id', async (req, res, next) => {
   try {
     const { rowCount } = await pool.query('DELETE FROM rag_documents WHERE id = $1', [req.params.id]);
     if (!rowCount) return res.status(404).json({ error: 'Document not found.' });
+    await removeDocumentImages(req.params.id).catch(async (error) => {
+      await logEvent('warning', 'document.image_cleanup_failed', 'Document deleted but its image directory could not be removed.', {
+        documentId: req.params.id, error: String(error.message || error).slice(0, 500),
+      });
+    });
     await logEvent('info', 'document.deleted', 'Document and indexed chunks deleted.', { documentId: req.params.id });
     return res.status(204).end();
   } catch (error) {
@@ -182,6 +222,9 @@ app.post('/api/chat', async (req, res, next) => {
       page: source.page_number,
       similarity: Number(source.similarity.toFixed(3)),
       excerpt: source.content.slice(0, 260),
+      kind: source.source_kind,
+      imageId: source.image_id,
+      imageUrl: source.image_id ? `/api/images/${source.image_id}` : null,
     }));
     res.write(`event: conversation\ndata: ${JSON.stringify({ id: conversation.id, title: conversation.title })}\n\n`);
     res.write(`event: sources\ndata: ${JSON.stringify(publicSources)}\n\n`);
@@ -235,14 +278,14 @@ app.use((error, _req, res, _next) => {
 
 async function start() {
   await initDb();
-  await logEvent('info', 'application.started', 'Atlas application started.', { model: config.chatModel });
+  await logEvent('info', 'application.started', 'SourceLens application started.', { model: config.chatModel });
   app.listen(config.port, '0.0.0.0', () => {
-    console.log(`Atlas is listening on port ${config.port}`);
+    console.log(`SourceLens is listening on port ${config.port}`);
   });
 }
 
 start().catch((error) => {
-  console.error('Unable to start Atlas:', error);
+  console.error('Unable to start SourceLens:', error);
   process.exitCode = 1;
 });
 

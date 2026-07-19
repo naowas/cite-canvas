@@ -1,11 +1,14 @@
 {
-  "name": "nodejs-rag-chatbot",
+  "name": "sourcelens-rag",
   "version": "1.0.0",
-  "description": "A professional, source-grounded RAG assistant built with OpenAI and pgvector.",
+  "description": "A multimodal, citation-grounded PDF knowledge assistant built with OpenAI and pgvector.",
   "main": "src/index.js",
   "scripts": {
+    "build:css": "tailwindcss -i ./src/styles.css -o ./public/styles.css --minify",
+    "watch:css": "tailwindcss -i ./src/styles.css -o ./public/styles.css --watch",
+    "build": "npm run build:css",
     "start": "node src/index.js",
-    "dev": "node --watch src/index.js",
+    "dev": "npm run build:css && node --watch src/index.js",
     "test": "node --test"
   },
   "keywords": [
@@ -23,5 +26,9 @@
     "pdf-parse": "^2.4.5",
     "pg": "^8.22.0",
     "uuid": "^14.0.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.3.3",
+    "tailwindcss": "^4.3.3"
   }
 }

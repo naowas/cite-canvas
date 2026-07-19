@@ -19,6 +19,8 @@ async function initDb() {
       file_size BIGINT NOT NULL,
       page_count INTEGER NOT NULL DEFAULT 0,
       chunk_count INTEGER NOT NULL DEFAULT 0,
+      image_count INTEGER NOT NULL DEFAULT 0,
+      visual_indexed BOOLEAN NOT NULL DEFAULT FALSE,
       processed_chunks INTEGER NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'queued'
         CHECK (status IN ('queued', 'processing', 'ready', 'failed')),
@@ -26,6 +28,24 @@ async function initDb() {
       embedding_model TEXT NOT NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
+  await pool.query(`ALTER TABLE rag_documents ADD COLUMN IF NOT EXISTS image_count INTEGER NOT NULL DEFAULT 0`);
+  await pool.query(`ALTER TABLE rag_documents ADD COLUMN IF NOT EXISTS visual_indexed BOOLEAN NOT NULL DEFAULT FALSE`);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS rag_images (
+      id UUID PRIMARY KEY,
+      document_id UUID NOT NULL REFERENCES rag_documents(id) ON DELETE CASCADE,
+      page_number INTEGER NOT NULL,
+      storage_path TEXT NOT NULL,
+      mime_type TEXT NOT NULL DEFAULT 'image/png',
+      width INTEGER NOT NULL,
+      height INTEGER NOT NULL,
+      description TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (document_id, page_number)
     )
   `);
 
@@ -37,10 +57,13 @@ async function initDb() {
       chunk_index INTEGER NOT NULL,
       content TEXT NOT NULL,
       embedding VECTOR(1536) NOT NULL,
+      image_id UUID REFERENCES rag_images(id) ON DELETE CASCADE,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       UNIQUE (document_id, chunk_index)
     )
   `);
+
+  await pool.query(`ALTER TABLE rag_chunks ADD COLUMN IF NOT EXISTS image_id UUID REFERENCES rag_images(id) ON DELETE CASCADE`);
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS rag_conversations (
@@ -72,7 +95,7 @@ async function initDb() {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS rag_usage_events (
       id BIGSERIAL PRIMARY KEY,
-      kind TEXT NOT NULL CHECK (kind IN ('chat', 'embedding')),
+      kind TEXT NOT NULL CHECK (kind IN ('chat', 'embedding', 'vision')),
       model TEXT NOT NULL,
       document_id UUID REFERENCES rag_documents(id) ON DELETE SET NULL,
       conversation_id UUID REFERENCES rag_conversations(id) ON DELETE SET NULL,
@@ -84,6 +107,11 @@ async function initDb() {
       duration_ms INTEGER,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
+  `);
+  await pool.query(`ALTER TABLE rag_usage_events DROP CONSTRAINT IF EXISTS rag_usage_events_kind_check`);
+  await pool.query(`
+    ALTER TABLE rag_usage_events ADD CONSTRAINT rag_usage_events_kind_check
+    CHECK (kind IN ('chat', 'embedding', 'vision'))
   `);
 
   await pool.query(`
@@ -105,6 +133,7 @@ async function initDb() {
     CREATE INDEX IF NOT EXISTS rag_chunks_document_id_idx
     ON rag_chunks (document_id)
   `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS rag_images_document_id_idx ON rag_images (document_id, page_number)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS rag_messages_conversation_idx ON rag_messages (conversation_id, created_at)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS rag_usage_created_idx ON rag_usage_events (created_at DESC)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS rag_logs_created_idx ON rag_app_logs (created_at DESC)`);
@@ -120,7 +149,7 @@ async function initDb() {
 
 async function getDocuments() {
   const { rows } = await pool.query(`
-    SELECT id, original_name, file_size, page_count, chunk_count,
+    SELECT id, original_name, file_size, page_count, chunk_count, image_count, visual_indexed,
            processed_chunks, status, error, created_at, updated_at
     FROM rag_documents
     ORDER BY created_at DESC

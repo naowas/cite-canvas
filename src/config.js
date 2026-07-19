@@ -8,6 +8,11 @@ const floatFromEnv = (name, fallback) => {
   return Number.isFinite(value) ? value : fallback;
 };
 
+const enumFromEnv = (name, allowed, fallback) => {
+  const value = String(process.env[name] || '').toLowerCase();
+  return allowed.includes(value) ? value : fallback;
+};
+
 const config = {
   port: intFromEnv('PORT', 3000),
   uploadLimitMb: intFromEnv('MAX_UPLOAD_MB', 100),
@@ -18,6 +23,13 @@ const config = {
   chatModel: process.env.OPENAI_CHAT_MODEL || 'gpt-5.4-mini',
   embeddingModel: process.env.OPENAI_EMBEDDING_MODEL || 'text-embedding-3-small',
   embeddingDimensions: 1536,
+  pdfImageMode: enumFromEnv('PDF_IMAGE_MODE', ['off', 'auto', 'all'], 'auto'),
+  imageDetail: enumFromEnv('OPENAI_IMAGE_DETAIL', ['low', 'high', 'auto'], 'high'),
+  imageRenderWidth: intFromEnv('PDF_IMAGE_WIDTH', 1400),
+  imageThreshold: intFromEnv('PDF_IMAGE_THRESHOLD', 100),
+  scannedTextThreshold: intFromEnv('PDF_SCANNED_TEXT_THRESHOLD', 80),
+  maxImagePages: intFromEnv('PDF_MAX_IMAGE_PAGES', 100),
+  maxAnswerImages: intFromEnv('MAX_ANSWER_IMAGES', 3),
 };
 
 function databaseConfig() {
@@ -35,4 +47,3 @@ function databaseConfig() {
 }
 
 module.exports = { config, databaseConfig };
-

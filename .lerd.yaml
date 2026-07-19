@@ -1,4 +1,5 @@
 domains:
   - nodejs-rag-chatbot
+  - sourcelens
 container:
   port: 3000
