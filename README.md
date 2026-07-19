@@ -2,6 +2,8 @@
 
 CiteCanvas is a multimodal, citation-grounded PDF knowledge assistant. It searches document text, diagrams, screenshots, charts, and scanned pages; streams answers in a responsive chat interface; and keeps the original page evidence visible beside every answer.
 
+Repository: [github.com/naowas/cite-canvas](https://github.com/naowas/cite-canvas)
+
 The name reflects the product’s purpose: **Cite** for grounded, traceable evidence and **Canvas** for understanding the complete document surface—text, diagrams, screenshots, charts, and scans.
 
 ## Features
@@ -148,8 +150,8 @@ Before installing CiteCanvas, have the following available:
 ### 1. Get the project
 
 ```bash
-git clone <repository-url> citecanvas
-cd citecanvas
+git clone https://github.com/naowas/cite-canvas.git
+cd cite-canvas
 npm install
 ```
 
@@ -377,7 +379,3 @@ Exact duplicates are intentionally ignored after successful indexing. Failed doc
 - Validate authentication and authorization before deploying beyond a trusted environment.
 - Review cited pages before making safety-critical, legal, medical, financial, or hardware decisions.
 - Configure backups for PostgreSQL and persistent rendered-image storage.
-
-## License
-
-ISC
