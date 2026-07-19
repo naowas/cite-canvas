@@ -129,8 +129,25 @@
   .message-body h2 { @apply mb-2.5 mt-6 text-lg font-extrabold tracking-tight text-ink-950; }
   .message-body h3 { @apply mb-2 mt-5 text-base font-extrabold text-ink-950; }
   .message-body code { @apply rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-xs; }
+  .code-block { @apply my-4 overflow-x-auto rounded-xl border border-slate-200 bg-ink-950 p-4 text-slate-50; }
+  .code-block code { @apply bg-transparent p-0 text-[13px] leading-relaxed text-inherit; }
   .message-body strong { @apply font-bold text-ink-950; }
   .message.user .message-body strong { @apply text-white; }
+  .diagram-card { @apply my-5 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm; }
+  .diagram-card figcaption { @apply flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-2.5; }
+  .diagram-title { @apply flex items-center gap-2; }
+  .diagram-title strong { @apply text-[13px] font-bold text-ink-950; }
+  .diagram-title span { @apply rounded-full bg-brand-100 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-brand-700; }
+  .diagram-actions { @apply flex items-center gap-1 rounded-xl bg-slate-100 p-1; }
+  .diagram-actions button { @apply grid h-7 min-w-7 cursor-pointer place-items-center rounded-lg border-0 bg-transparent px-1.5 text-[10px] font-bold text-ink-700 transition hover:bg-white hover:text-brand-700 hover:shadow-sm disabled:cursor-not-allowed disabled:opacity-40; }
+  .diagram-actions button svg { @apply size-3.5; }
+  .diagram-actions .diagram-zoom { @apply min-w-11; }
+  .diagram-canvas { @apply min-h-48 overflow-x-auto bg-white p-4; }
+  .diagram-canvas > svg { @apply mx-auto h-auto min-w-[520px] max-w-full; width: 100% !important; }
+  .mermaid-source { @apply hidden whitespace-pre-wrap rounded-xl bg-slate-100 p-3 font-mono text-xs leading-relaxed text-ink-700; }
+  .diagram-status { @apply grid min-h-40 place-items-center text-sm font-medium text-ink-500; }
+  .diagram-card.error .mermaid-source { @apply block; }
+  .diagram-card.error .diagram-status { @apply mt-3 min-h-0 place-items-start rounded-xl bg-rose-50 p-3 text-xs text-rose-700; }
   .thinking { @apply flex gap-1 pt-2; }
   .thinking i { @apply size-1.5 rounded-full bg-brand-500 [animation:bounce_1s_infinite]; }
   .thinking i:nth-child(2) { animation-delay: .15s; } .thinking i:nth-child(3) { animation-delay: .3s; }

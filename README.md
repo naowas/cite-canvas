@@ -14,6 +14,7 @@ The name reflects the product’s purpose: **Cite** for grounded, traceable evid
 - Render relevant PDF pages and analyze them with a vision-capable OpenAI model.
 - Search text and vision descriptions with PostgreSQL and pgvector.
 - Stream grounded answers with numbered page citations.
+- Render generated Mermaid flowcharts, sequence diagrams, and other supported diagrams inline.
 - Display cited page images inline with an expandable document viewer.
 - Preserve conversation history, citations, usage metrics, and application events.
 - Detect exact duplicate PDFs and support visual upgrades of older text-only indexes.
@@ -242,8 +243,11 @@ Useful question styles include:
 - “Show the wiring diagram and explain each connection.”
 - “Summarize the procedure on pages related to installation.”
 - “What warnings or requirements are shown in the screenshots?”
+- “Turn this installation procedure into a Mermaid flowchart.”
 
 Short visual follow-ups such as “show image” reuse the preceding answer’s visual sources, preventing an unrelated semantic search.
+
+When a question asks for a flowchart or diagram, CiteCanvas can return a fenced Mermaid definition. The chat UI renders it inline after streaming finishes. Diagram controls support zooming, resetting the viewport, and downloading the result as a standalone SVG. Invalid Mermaid syntax is shown with its source and a readable error instead of breaking the rest of the answer.
 
 ### Inspect evidence
 

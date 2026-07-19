@@ -29,6 +29,11 @@ const upload = multer({
 
 app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb' }));
+app.use('/vendor/mermaid', express.static(path.join(__dirname, '..', 'node_modules', 'mermaid', 'dist'), {
+  fallthrough: false,
+  immutable: true,
+  maxAge: '1y',
+}));
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
 app.get('/api/health', async (_req, res) => {

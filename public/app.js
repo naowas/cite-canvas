@@ -35,6 +35,8 @@ const state = {
 };
 
 const numberFormatter = new Intl.NumberFormat();
+let mermaidPromise;
+let diagramSequence = 0;
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>'"]/g, (char) => ({
@@ -49,15 +51,63 @@ function inlineMarkdown(value) {
     .replace(/\[([1-9]\d*)\]/g, '<strong>[$1]</strong>');
 }
 
+function fencedBlockMarkup(language, source) {
+  const normalizedLanguage = String(language || '').trim().toLowerCase();
+  if (normalizedLanguage === 'mermaid') {
+    return `
+      <figure class="diagram-card" data-mermaid-diagram>
+        <figcaption>
+          <div class="diagram-title"><strong>Diagram</strong><span>Mermaid</span></div>
+          <div class="diagram-actions" aria-label="Diagram controls">
+            <button type="button" data-diagram-action="zoom-out" title="Zoom out" aria-label="Zoom out" disabled>
+              <svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
+            </button>
+            <button type="button" class="diagram-zoom" data-diagram-action="reset" title="Reset zoom" aria-label="Reset diagram zoom" disabled>100%</button>
+            <button type="button" data-diagram-action="zoom-in" title="Zoom in" aria-label="Zoom in" disabled>
+              <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+            <button type="button" data-diagram-action="download" title="Download SVG" aria-label="Download diagram as SVG" disabled>
+              <svg viewBox="0 0 24 24"><path d="M12 4v11m0 0 4-4m-4 4-4-4M5 19h14"/></svg>
+            </button>
+          </div>
+        </figcaption>
+        <div class="diagram-canvas">
+          <pre class="mermaid-source">${escapeHtml(source)}</pre>
+          <div class="diagram-status">Rendering diagram…</div>
+        </div>
+      </figure>`;
+  }
+  const languageClass = normalizedLanguage
+    ? ` class="language-${escapeHtml(normalizedLanguage.replace(/[^a-z0-9_-]/g, ''))}"`
+    : '';
+  return `<pre class="code-block"><code${languageClass}>${escapeHtml(source)}</code></pre>`;
+}
+
 function renderMarkdown(value) {
   const lines = String(value).split('\n');
   let html = '';
   let listType = null;
+  let fence = null;
   const closeList = () => {
     if (listType) html += `</${listType}>`;
     listType = null;
   };
   for (const line of lines) {
+    const fenceMatch = line.match(/^\s*```\s*([\w-]*)\s*$/);
+    if (fenceMatch) {
+      closeList();
+      if (fence) {
+        html += fencedBlockMarkup(fence.language, fence.lines.join('\n'));
+        fence = null;
+      } else {
+        fence = { language: fenceMatch[1], lines: [] };
+      }
+      continue;
+    }
+    if (fence) {
+      fence.lines.push(line);
+      continue;
+    }
     const heading = line.match(/^\s*(#{1,3})\s+(.+)/);
     const listMatch = line.match(/^\s*[-*]\s+(.+)/);
     const orderedMatch = line.match(/^\s*\d+[.)]\s+(.+)/);
@@ -79,7 +129,117 @@ function renderMarkdown(value) {
     }
   }
   closeList();
+  if (fence) html += fencedBlockMarkup(fence.language, fence.lines.join('\n'));
   return html;
+}
+
+async function getMermaid() {
+  if (!mermaidPromise) {
+    mermaidPromise = import('/vendor/mermaid/mermaid.esm.min.mjs')
+      .then(({ default: mermaid }) => {
+        mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: 'strict',
+          theme: 'base',
+          fontFamily: 'Inter, ui-sans-serif, system-ui, sans-serif',
+          flowchart: { htmlLabels: false, useMaxWidth: true },
+          themeVariables: {
+            primaryColor: '#eeebff',
+            primaryTextColor: '#172033',
+            primaryBorderColor: '#7162e5',
+            lineColor: '#69738a',
+            secondaryColor: '#f6f7fb',
+            tertiaryColor: '#ffffff',
+          },
+        });
+        return mermaid;
+      })
+      .catch((error) => {
+        mermaidPromise = null;
+        throw error;
+      });
+  }
+  return mermaidPromise;
+}
+
+function showDiagramError(diagram, error) {
+  diagram.dataset.mermaidState = 'error';
+  diagram.classList.add('error');
+  const status = diagram.querySelector('.diagram-status');
+  status.textContent = `Could not render this diagram: ${error?.message || 'invalid Mermaid syntax'}`;
+}
+
+function setDiagramZoom(diagram, requestedScale) {
+  const svg = diagram.querySelector('.diagram-canvas > svg');
+  if (!svg) return;
+  const scale = Math.min(2.5, Math.max(0.75, Number(requestedScale) || 1));
+  diagram.dataset.diagramZoom = String(scale);
+  svg.style.setProperty('width', `${scale * 100}%`, 'important');
+  svg.style.setProperty('max-width', 'none', 'important');
+  svg.style.setProperty('min-width', `${520 * scale}px`);
+  const zoomLabel = diagram.querySelector('.diagram-zoom');
+  if (zoomLabel) zoomLabel.textContent = `${Math.round(scale * 100)}%`;
+  const zoomOut = diagram.querySelector('[data-diagram-action="zoom-out"]');
+  const zoomIn = diagram.querySelector('[data-diagram-action="zoom-in"]');
+  if (zoomOut) zoomOut.disabled = scale <= 0.75;
+  if (zoomIn) zoomIn.disabled = scale >= 2.5;
+}
+
+function downloadDiagram(diagram) {
+  const svg = diagram.querySelector('.diagram-canvas > svg');
+  if (!svg) return;
+  const exportedSvg = svg.cloneNode(true);
+  exportedSvg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  exportedSvg.removeAttribute('style');
+  const viewBox = exportedSvg.getAttribute('viewBox')?.trim().split(/\s+/).map(Number);
+  if (viewBox?.length === 4 && viewBox.every(Number.isFinite)) {
+    exportedSvg.setAttribute('width', String(Math.ceil(viewBox[2])));
+    exportedSvg.setAttribute('height', String(Math.ceil(viewBox[3])));
+  }
+  const content = `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(exportedSvg)}`;
+  const url = URL.createObjectURL(new Blob([content], { type: 'image/svg+xml;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `citecanvas-diagram-${new Date().toISOString().replace(/[:.]/g, '-')}.svg`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function renderMermaidDiagrams(root) {
+  const diagrams = [...root.querySelectorAll('[data-mermaid-diagram]:not([data-mermaid-state])')];
+  if (!diagrams.length) return;
+
+  diagrams.forEach((diagram) => { diagram.dataset.mermaidState = 'loading'; });
+  let mermaid;
+  try {
+    mermaid = await getMermaid();
+  } catch (error) {
+    diagrams.forEach((diagram) => showDiagramError(diagram, error));
+    return;
+  }
+
+  for (const diagram of diagrams) {
+    if (!diagram.isConnected) continue;
+    const source = diagram.querySelector('.mermaid-source')?.textContent.trim();
+    if (!source) {
+      showDiagramError(diagram, new Error('the Mermaid block is empty'));
+      continue;
+    }
+    try {
+      const { svg, bindFunctions } = await mermaid.render(`citecanvas-diagram-${++diagramSequence}`, source);
+      if (!diagram.isConnected) continue;
+      const canvas = diagram.querySelector('.diagram-canvas');
+      canvas.innerHTML = svg;
+      bindFunctions?.(canvas);
+      diagram.dataset.mermaidState = 'rendered';
+      diagram.querySelectorAll('[data-diagram-action]').forEach((button) => { button.disabled = false; });
+      setDiagramZoom(diagram, 1);
+    } catch (error) {
+      showDiagramError(diagram, error);
+    }
+  }
 }
 
 function toast(message, type = '') {
@@ -265,6 +425,7 @@ function addMessage(role, content = '', options = {}) {
     ? `<div class="message-body">${body}</div><div class="message-avatar">You</div>`
     : `<div class="message-body">${body}</div>`;
   elements.messages.append(node);
+  if (role === 'assistant' && content) void renderMermaidDiagrams(node);
   elements.conversation.scrollTop = elements.conversation.scrollHeight;
   return node;
 }
@@ -359,6 +520,7 @@ async function askQuestion(question) {
       }
     }
     bodyNode.innerHTML = `${renderMarkdown(answer)}${visualGalleryMarkup(sources)}${sourceMarkup(sources)}${usageMarkup(usage, usage.latencyMs)}`;
+    await renderMermaidDiagrams(bodyNode);
     await Promise.all([loadConversations(), loadActivity()]);
   } catch (error) {
     bodyNode.innerHTML = `<p>${escapeHtml(error.message)}</p>`;
@@ -477,6 +639,18 @@ elements.historyList.addEventListener('click', async (event) => {
 });
 
 elements.messages.addEventListener('click', (event) => {
+  const diagramControl = event.target.closest('[data-diagram-action]');
+  if (diagramControl) {
+    const diagram = diagramControl.closest('[data-mermaid-diagram]');
+    if (!diagram || diagramControl.disabled) return;
+    const currentScale = Number(diagram.dataset.diagramZoom) || 1;
+    const action = diagramControl.dataset.diagramAction;
+    if (action === 'zoom-out') setDiagramZoom(diagram, currentScale - 0.25);
+    if (action === 'zoom-in') setDiagramZoom(diagram, currentScale + 0.25);
+    if (action === 'reset') setDiagramZoom(diagram, 1);
+    if (action === 'download') downloadDiagram(diagram);
+    return;
+  }
   const target = event.target.closest('[data-view-image]');
   if (!target) return;
   openImageViewer({

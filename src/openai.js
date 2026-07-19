@@ -117,6 +117,9 @@ async function streamGroundedAnswer({ question, history, sources }) {
       'Never invent a citation, page, policy, or fact.',
       'If the excerpts do not contain the answer, say that the knowledge base does not provide enough information.',
       'Use clear Markdown with short paragraphs and lists when helpful.',
+      'When the user asks for a flowchart, process diagram, sequence diagram, or other diagram, include a valid Mermaid definition in a fenced mermaid code block.',
+      'Keep Mermaid node labels concise, quote labels containing punctuation, and base every relationship on the supplied evidence.',
+      'Put source citations in the explanatory prose outside the Mermaid block so diagram syntax stays valid.',
     ].join(' '),
     input: [{ role: 'user', content: inputContent }],
   });
