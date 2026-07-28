@@ -7,7 +7,7 @@ const {
   imageDataUrl, renderDocumentPage, savePageImage,
 } = require('./images');
 
-const VISUAL_INTENT = /\b(image|picture|photo|diagram|schematic|chart|graph|screenshot|screen|visual|wiring|wire|flowchart|layout|map|figure|fig\.?|display|look like|shown|see)\b|(?:ছবি|চিত্র|ডায়াগ্রাম|ডায়াগ্রাম|ওয়্যারিং|ওয়্যারিং|দেখাও)/iu;
+const VISUAL_INTENT = /\b(image|picture|photo|diagram|schematic|chart|graph|screenshot|screen|visual|wiring|flowchart|layout|figure|fig\.?|look like)\b|(?:ছবি|চিত্র|ডায়াগ্রাম|ডায়াগ্রাম|ওয়্যারিং|ওয়্যারিং|দেখাও)/iu;
 const VISUAL_FOLLOWUP = /^(?:please\s+)?(?:show|display|open|view|see)(?:\s+me)?(?:\s+(?:the|that|this|it|same|previous|above))?(?:\s+(?:image|picture|photo|diagram|chart|screenshot|visual|wiring(?:\s+diagram)?|figure))?\s*[?.!]*$/iu;
 const SHORT_FOLLOWUP = /^(?:yes|yeah|yep|sure|okay|ok|please|go ahead|do it|continue|more|explain more|tell me more|what about that|and that|same one)\s*[?.!]*$/iu;
 const REFERENTIAL_FOLLOWUP = /^(?:what|how|why|when|where|can you|could you|please)?\s*(?:about\s+)?(?:it|that|this|those|these|the same|the previous|the above)\b/iu;
@@ -65,20 +65,26 @@ function collapseSourcesByPage(rows, limit = config.retrievalLimit, visualIntent
     const best = ranked[0];
     const bestText = ranked.find((row) => row.source_kind === 'text');
     const bestVisual = ranked.find((row) => row.source_kind === 'visual');
-    const content = [bestText?.content, bestVisual?.content]
-      .filter((value, index, all) => value && all.indexOf(value) === index)
-      .join('\n\n');
-    const imageRow = ranked.find((row) => row.image_storage_path) || best;
+    const content = visualIntent
+      ? [bestText?.content, bestVisual?.content]
+        .filter((value, index, all) => value && all.indexOf(value) === index)
+        .join('\n\n')
+      : bestText?.content || best.content;
+    const imageRow = visualIntent
+      ? ranked.find((row) => row.image_storage_path) || best
+      : null;
     const retrievalScore = Math.max(...ranked.map((row) => numeric(row.retrieval_score)));
     const visualBoost = visualIntent && (bestVisual || imageRow.image_storage_path) ? 0.008 : 0;
 
     return {
       ...best,
       content: content || best.content,
-      image_id: imageRow.image_id || null,
-      image_storage_path: imageRow.image_storage_path || null,
-      image_mime_type: imageRow.image_mime_type || null,
-      source_kind: bestVisual ? 'visual' : best.source_kind,
+      image_id: imageRow?.image_id || null,
+      image_storage_path: imageRow?.image_storage_path || null,
+      image_mime_type: imageRow?.image_mime_type || null,
+      source_kind: visualIntent && bestVisual
+        ? 'visual'
+        : bestText?.source_kind || best.source_kind,
       similarity: Math.max(...ranked.map((row) => numeric(row.similarity))),
       retrieval_score: retrievalScore + visualBoost,
       _order: group.order,

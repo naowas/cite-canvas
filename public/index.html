@@ -12,7 +12,24 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <div class="app-shell">
+  <main class="auth-gate" id="authGate">
+    <section class="auth-card">
+      <div class="auth-brand"><img src="/logo.svg" alt=""><div><strong>CiteCanvas</strong><span>Protected knowledge assistant</span></div></div>
+      <div class="auth-copy">
+        <p class="eyebrow">Authorized access</p>
+        <h1>Sign in to continue</h1>
+        <p>Your organization’s documents and conversations are available only to approved users.</p>
+      </div>
+      <form class="auth-form" id="loginForm">
+        <label>Email<input id="loginEmail" type="email" autocomplete="username" required></label>
+        <label>Password<input id="loginPassword" type="password" autocomplete="current-password" minlength="12" required></label>
+        <p class="auth-error" id="loginError" hidden></p>
+        <button type="submit" id="loginButton">Sign in</button>
+      </form>
+    </section>
+  </main>
+
+  <div class="app-shell" id="appShell" hidden>
     <aside class="sidebar" id="sidebar">
       <div class="brand-row">
         <div class="brand-mark" aria-hidden="true"><img src="/logo.svg" alt=""></div>
@@ -36,7 +53,7 @@
           <div><p class="eyebrow">Knowledge base</p><h2>Your sources</h2></div>
         </section>
 
-      <label class="upload-zone" id="uploadZone" for="fileInput">
+      <label class="upload-zone" id="uploadZone" for="fileInput" hidden>
         <input id="fileInput" type="file" accept="application/pdf,.pdf" hidden>
         <span class="upload-icon">
           <svg viewBox="0 0 24 24"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>
@@ -71,11 +88,15 @@
         <div class="assistant-title">
           <div><strong id="conversationTitle">Ask CiteCanvas</strong><span><i></i> Text + visual document intelligence</span></div>
         </div>
-        <button class="text-button activity-button" id="activityButton">
+        <span class="current-user" id="currentUser"></span>
+        <button class="text-button activity-button" id="activityButton" hidden>
           <svg viewBox="0 0 24 24"><path d="M4 18V9m5 9V5m6 13v-7m5 7V3"/></svg> Activity
         </button>
         <button class="text-button" id="newChatButton">
           <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg> New chat
+        </button>
+        <button class="text-button logout-button" id="logoutButton">
+          <svg viewBox="0 0 24 24"><path d="M10 5H5v14h5m4-4 4-3-4-3m4 3H9"/></svg> Sign out
         </button>
       </header>
 
@@ -128,6 +149,16 @@
     <section class="usage-section">
       <div class="section-title"><h3>Usage by model</h3><span>30 days</span></div>
       <div class="model-usage" id="modelUsage"></div>
+    </section>
+    <section class="usage-section user-admin-section">
+      <div class="section-title"><h3>Authorized users</h3><span>Admin only</span></div>
+      <form class="user-create-form" id="userCreateForm">
+        <input id="newUserEmail" type="email" autocomplete="off" placeholder="user@example.com" aria-label="New user email" required>
+        <input id="newUserPassword" type="password" autocomplete="new-password" minlength="12" placeholder="Temporary password (12+ characters)" aria-label="New user password" required>
+        <select id="newUserRole" aria-label="New user role"><option value="user">User</option><option value="admin">Admin</option></select>
+        <button type="submit">Add user</button>
+      </form>
+      <div class="user-list" id="userList"></div>
     </section>
     <section class="usage-section log-section">
       <div class="section-title"><h3>Application log</h3><button id="refreshActivity">Refresh</button></div>

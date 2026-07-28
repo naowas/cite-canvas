@@ -1,4 +1,13 @@
 const elements = {
+  appShell: document.querySelector('#appShell'),
+  authGate: document.querySelector('#authGate'),
+  loginForm: document.querySelector('#loginForm'),
+  loginEmail: document.querySelector('#loginEmail'),
+  loginPassword: document.querySelector('#loginPassword'),
+  loginButton: document.querySelector('#loginButton'),
+  loginError: document.querySelector('#loginError'),
+  currentUser: document.querySelector('#currentUser'),
+  logoutButton: document.querySelector('#logoutButton'),
   sidebar: document.querySelector('#sidebar'),
   documentList: document.querySelector('#documentList'),
   documentCount: document.querySelector('#documentCount'),
@@ -24,11 +33,15 @@ const elements = {
   imageViewerTitle: document.querySelector('#imageViewerTitle'),
   imageViewerMeta: document.querySelector('#imageViewerMeta'),
   toastStack: document.querySelector('#toastStack'),
+  userCreateForm: document.querySelector('#userCreateForm'),
+  userList: document.querySelector('#userList'),
 };
 
 const state = {
+  user: null,
   documents: [],
   conversations: [],
+  users: [],
   activeConversationId: null,
   busy: false,
   pollTimer: null,
@@ -37,6 +50,48 @@ const state = {
 const numberFormatter = new Intl.NumberFormat();
 let mermaidPromise;
 let diagramSequence = 0;
+
+function isAdmin() {
+  return state.user?.role === 'admin';
+}
+
+function showLogin(message = '') {
+  clearTimeout(state.pollTimer);
+  state.user = null;
+  state.documents = [];
+  state.conversations = [];
+  state.activeConversationId = null;
+  elements.appShell.hidden = true;
+  elements.authGate.hidden = false;
+  elements.loginError.hidden = !message;
+  elements.loginError.textContent = message;
+  elements.loginPassword.value = '';
+  setTimeout(() => elements.loginEmail.focus(), 0);
+}
+
+async function apiFetch(input, init) {
+  const response = await fetch(input, init);
+  if (response.status === 401) {
+    showLogin('Your session expired. Sign in again.');
+    throw new Error('Authentication required.');
+  }
+  return response;
+}
+
+async function enterApplication(user) {
+  state.user = user;
+  elements.authGate.hidden = true;
+  elements.appShell.hidden = false;
+  elements.currentUser.textContent = `${user.email} · ${user.role}`;
+  elements.uploadZone.hidden = !isAdmin();
+  document.querySelector('#activityButton').hidden = !isAdmin();
+  await Promise.all([
+    loadDocuments(),
+    loadConversations(),
+    checkHealth(),
+    isAdmin() ? loadActivity() : Promise.resolve(),
+  ]);
+}
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>'"]/g, (char) => ({
@@ -282,9 +337,9 @@ function renderDocuments() {
         <strong>${escapeHtml(doc.original_name)}</strong>
         <span><i class="${doc.status === 'queued' ? 'processing' : doc.status}"></i>${escapeHtml(documentMeta(doc))}</span>
       </div>
-      <button class="delete-doc" data-delete-document="${doc.id}" aria-label="Delete ${escapeHtml(doc.original_name)}">
+      ${isAdmin() ? `<button class="delete-doc" data-delete-document="${doc.id}" aria-label="Delete ${escapeHtml(doc.original_name)}">
         <svg viewBox="0 0 24 24"><path d="M4 7h16m-10 4v6m4-6v6M9 7l1-3h4l1 3m-9 0 1 14h10l1-14"/></svg>
-      </button>
+      </button>` : '<span></span>'}
     </article>
   `).join('');
 }
@@ -307,7 +362,7 @@ function renderConversations() {
 
 async function loadDocuments() {
   try {
-    const response = await fetch('/api/documents');
+    const response = await apiFetch('/api/documents');
     if (!response.ok) throw new Error('Could not load documents.');
     state.documents = (await response.json()).documents;
     renderDocuments();
@@ -321,7 +376,7 @@ async function loadDocuments() {
 
 async function loadConversations() {
   try {
-    const response = await fetch('/api/conversations');
+    const response = await apiFetch('/api/conversations');
     if (!response.ok) throw new Error('Could not load chat history.');
     state.conversations = (await response.json()).conversations;
     renderConversations();
@@ -349,13 +404,14 @@ async function checkHealth() {
 
 async function uploadFile(file) {
   if (!file) return;
+  if (!isAdmin()) return toast('Administrator access is required to upload documents.', 'error');
   if (!file.name.toLowerCase().endsWith('.pdf')) return toast('Please choose a PDF file.', 'error');
   elements.uploadProgress.hidden = false;
   elements.fileInput.disabled = true;
   const body = new FormData();
   body.append('file', file);
   try {
-    const response = await fetch('/api/documents', { method: 'POST', body });
+    const response = await apiFetch('/api/documents', { method: 'POST', body });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Upload failed.');
     toast(data.duplicate
@@ -444,7 +500,7 @@ function newChat() {
 async function openConversation(id) {
   if (state.busy) return;
   try {
-    const response = await fetch(`/api/conversations/${id}`);
+    const response = await apiFetch(`/api/conversations/${id}`);
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Conversation could not be opened.');
     const chat = data.conversation;
@@ -485,7 +541,7 @@ async function askQuestion(question) {
   let sources = [];
   let usage = {};
   try {
-    const response = await fetch('/api/chat', {
+    const response = await apiFetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ question, conversationId: state.activeConversationId }),
@@ -559,18 +615,46 @@ function renderActivity(usage, logs) {
   `).join('') : '<div class="empty-docs">No application events yet.</div>';
 }
 
+function renderUsers() {
+  elements.userList.innerHTML = state.users.length ? state.users.map((user) => `
+    <article class="user-row ${user.active ? '' : 'inactive'}">
+      <div>
+        <strong>${escapeHtml(user.email)}</strong>
+        <span>${escapeHtml(user.role)} · ${user.active ? 'active' : 'disabled'}${user.lastLoginAt ? ` · last login ${relativeTime(user.lastLoginAt)}` : ''}</span>
+      </div>
+      ${user.id === state.user.id
+        ? '<small>You</small>'
+        : `<button type="button" data-user-active="${user.id}" data-active="${user.active ? 'false' : 'true'}">${user.active ? 'Disable' : 'Enable'}</button>`}
+    </article>
+  `).join('') : '<div class="empty-docs">No authorized users.</div>';
+}
+
+async function loadUsers() {
+  if (!isAdmin()) return;
+  const response = await apiFetch('/api/admin/users');
+  if (!response.ok) throw new Error('Authorized users could not be loaded.');
+  state.users = (await response.json()).users;
+  renderUsers();
+}
+
 async function loadActivity() {
+  if (!isAdmin()) return;
   try {
-    const [usageResponse, logsResponse] = await Promise.all([fetch('/api/usage?days=30'), fetch('/api/logs?limit=80')]);
+    const [usageResponse, logsResponse] = await Promise.all([
+      apiFetch('/api/usage?days=30'),
+      apiFetch('/api/logs?limit=80'),
+    ]);
     if (!usageResponse.ok || !logsResponse.ok) throw new Error('Activity data could not be loaded.');
     const [usage, logs] = await Promise.all([usageResponse.json(), logsResponse.json()]);
     renderActivity(usage, logs.logs);
+    await loadUsers();
   } catch (error) {
     if (elements.activityDrawer.classList.contains('open')) toast(error.message, 'error');
   }
 }
 
 function openActivity() {
+  if (!isAdmin()) return;
   elements.activityDrawer.classList.add('open');
   elements.activityDrawer.setAttribute('aria-hidden', 'false');
   elements.drawerBackdrop.hidden = false;
@@ -616,9 +700,10 @@ elements.uploadZone.addEventListener('drop', (event) => uploadFile(event.dataTra
 elements.documentList.addEventListener('click', async (event) => {
   const button = event.target.closest('[data-delete-document]');
   if (!button) return;
+  if (!isAdmin()) return toast('Administrator access is required.', 'error');
   const doc = state.documents.find((item) => item.id === button.dataset.deleteDocument);
   if (!window.confirm(`Remove “${doc?.original_name || 'this document'}” and all indexed knowledge?`)) return;
-  const response = await fetch(`/api/documents/${button.dataset.deleteDocument}`, { method: 'DELETE' });
+  const response = await apiFetch(`/api/documents/${button.dataset.deleteDocument}`, { method: 'DELETE' });
   if (!response.ok) return toast('The document could not be removed.', 'error');
   toast('Document removed. Upload the revised PDF to update the knowledge base.');
   await Promise.all([loadDocuments(), loadActivity()]);
@@ -630,7 +715,7 @@ elements.historyList.addEventListener('click', async (event) => {
     event.stopPropagation();
     if (!window.confirm('Delete this conversation history?')) return;
     const id = deleteButton.dataset.deleteConversation;
-    const response = await fetch(`/api/conversations/${id}`, { method: 'DELETE' });
+    const response = await apiFetch(`/api/conversations/${id}`, { method: 'DELETE' });
     if (!response.ok) return toast('Conversation could not be deleted.', 'error');
     if (state.activeConversationId === id) newChat();
     await loadConversations();
@@ -693,4 +778,89 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') { closeActivity(); closeImageViewer(); }
 });
 
-Promise.all([loadDocuments(), loadConversations(), checkHealth(), loadActivity()]);
+elements.loginForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  elements.loginButton.disabled = true;
+  elements.loginError.hidden = true;
+  try {
+    const response = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: elements.loginEmail.value.trim(),
+        password: elements.loginPassword.value,
+      }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Sign-in failed.');
+    await enterApplication(data.user);
+  } catch (error) {
+    elements.loginError.textContent = error.message;
+    elements.loginError.hidden = false;
+  } finally {
+    elements.loginButton.disabled = false;
+  }
+});
+
+elements.logoutButton.addEventListener('click', async () => {
+  try {
+    await fetch('/api/auth/logout', { method: 'POST' });
+  } finally {
+    showLogin();
+  }
+});
+
+elements.userCreateForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  try {
+    const response = await apiFetch('/api/admin/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: document.querySelector('#newUserEmail').value.trim(),
+        password: document.querySelector('#newUserPassword').value,
+        role: document.querySelector('#newUserRole').value,
+      }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'User could not be created.');
+    elements.userCreateForm.reset();
+    toast(`${data.user.email} can now sign in.`);
+    await loadUsers();
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+});
+
+elements.userList.addEventListener('click', async (event) => {
+  const button = event.target.closest('[data-user-active]');
+  if (!button) return;
+  try {
+    const active = button.dataset.active === 'true';
+    const response = await apiFetch(`/api/admin/users/${button.dataset.userActive}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ active }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'User could not be updated.');
+    toast(`${data.user.email} is now ${data.user.active ? 'active' : 'disabled'}.`);
+    return loadUsers();
+  } catch (error) {
+    return toast(error.message, 'error');
+  }
+});
+
+async function initializeAuthentication() {
+  await checkHealth();
+  try {
+    const response = await fetch('/api/auth/me');
+    if (!response.ok) return showLogin();
+    const { user } = await response.json();
+    return enterApplication(user);
+  } catch {
+    return showLogin('The authentication service is unavailable.');
+  }
+}
+
+initializeAuthentication();

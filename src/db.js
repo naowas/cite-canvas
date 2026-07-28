@@ -92,14 +92,41 @@ async function initDb() {
     GENERATED ALWAYS AS (to_tsvector('simple', content)) STORED
   `);
 
+    phase = 'authentication_schema';
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS auth_users (
+      id UUID PRIMARY KEY,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('admin', 'user')),
+      active BOOLEAN NOT NULL DEFAULT TRUE,
+      last_login_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS auth_sessions (
+      token_hash CHAR(64) PRIMARY KEY,
+      user_id UUID NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
+      expires_at TIMESTAMPTZ NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
     phase = 'conversations_schema';
   await pool.query(`
     CREATE TABLE IF NOT EXISTS rag_conversations (
       id UUID PRIMARY KEY,
       title TEXT NOT NULL,
+      user_id UUID REFERENCES auth_users(id) ON DELETE CASCADE,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
+  `);
+  await pool.query(`
+    ALTER TABLE rag_conversations
+    ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES auth_users(id) ON DELETE CASCADE
   `);
 
   await pool.query(`
@@ -169,6 +196,8 @@ async function initDb() {
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS rag_images_document_id_idx ON rag_images (document_id, page_number)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS rag_messages_conversation_idx ON rag_messages (conversation_id, created_at)`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS auth_sessions_user_idx ON auth_sessions (user_id, expires_at)`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS rag_conversations_user_idx ON rag_conversations (user_id, updated_at DESC)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS rag_usage_created_idx ON rag_usage_events (created_at DESC)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS rag_logs_created_idx ON rag_app_logs (created_at DESC)`);
 

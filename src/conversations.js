@@ -6,15 +6,15 @@ function conversationTitle(question) {
   return clean.length > 58 ? `${clean.slice(0, 57).trim()}…` : clean || 'New conversation';
 }
 
-async function createConversation(question) {
+async function createConversation(question, userId) {
   const id = randomUUID();
   const { rows } = await pool.query(`
-    INSERT INTO rag_conversations (id, title) VALUES ($1, $2) RETURNING *
-  `, [id, conversationTitle(question)]);
+    INSERT INTO rag_conversations (id, title, user_id) VALUES ($1, $2, $3) RETURNING *
+  `, [id, conversationTitle(question), userId]);
   return rows[0];
 }
 
-async function getConversations() {
+async function getConversations(userId) {
   const { rows } = await pool.query(`
     SELECT c.id, c.title, c.created_at, c.updated_at,
            COUNT(m.id)::int AS message_count,
@@ -22,15 +22,19 @@ async function getConversations() {
            (ARRAY_AGG(m.content ORDER BY m.created_at DESC) FILTER (WHERE m.content IS NOT NULL))[1] AS last_message
     FROM rag_conversations c
     LEFT JOIN rag_messages m ON m.conversation_id = c.id
+    WHERE c.user_id = $1
     GROUP BY c.id
     ORDER BY c.updated_at DESC
     LIMIT 100
-  `);
+  `, [userId]);
   return rows;
 }
 
-async function getConversation(id) {
-  const conversation = await pool.query('SELECT * FROM rag_conversations WHERE id = $1', [id]);
+async function getConversation(id, userId) {
+  const conversation = await pool.query(
+    'SELECT * FROM rag_conversations WHERE id = $1 AND user_id = $2',
+    [id, userId],
+  );
   if (!conversation.rows[0]) return null;
   const messages = await pool.query(`
     SELECT id, role, content, sources, model, input_tokens, output_tokens,
@@ -67,8 +71,11 @@ async function addMessage({ conversationId, role, content, sources = [], model =
   return rows[0];
 }
 
-async function deleteConversation(id) {
-  return pool.query('DELETE FROM rag_conversations WHERE id = $1', [id]);
+async function deleteConversation(id, userId) {
+  return pool.query(
+    'DELETE FROM rag_conversations WHERE id = $1 AND user_id = $2',
+    [id, userId],
+  );
 }
 
 module.exports = {

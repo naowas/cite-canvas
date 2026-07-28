@@ -271,6 +271,28 @@ Open **Activity** to review request counts, input/output tokens, cached tokens, 
 
 ## Configuration
 
+### Authentication and roles
+
+CiteCanvas uses database-backed sessions and two roles:
+
+- Every API containing documents, images, conversations, or chat requires authentication.
+- Users can search the shared knowledge base, chat, view cited pages, and manage only their own conversations.
+- Administrators can additionally upload, reindex, and delete PDFs; inspect usage and logs; and create, disable, or enable users.
+- There is no public registration endpoint.
+
+On the first authenticated deployment, configure:
+
+```env
+ADMIN_EMAIL=admin@example.com
+ADMIN_PASSWORD=replace-with-a-unique-password-of-at-least-12-characters
+AUTH_SESSION_DAYS=7
+NODE_ENV=production
+```
+
+The first startup creates the administrator with a salted scrypt password hash and assigns existing conversation history to that administrator. After confirming the first login, remove `ADMIN_PASSWORD` from the environment and restart. Later users are created from the administrator’s Activity panel.
+
+Authentication schema changes are additive. They create `auth_users` and `auth_sessions` and add a nullable owner column to conversations. They do not delete or rebuild `rag_documents`, `rag_chunks`, `rag_images`, retained PDFs, embeddings, vision descriptions, usage, or logs.
+
 ### Models and retrieval
 
 | Variable | Default | Purpose |
@@ -314,7 +336,7 @@ Changing to an embedding model with a different vector dimension requires a data
 - Deleting a document removes its database records, rendered images, and retained source PDF.
 - `.env`, retained PDFs, and rendered images are excluded from Git.
 
-For production, place the complete `data/` directory on persistent storage and protect the application with authentication before exposing it publicly.
+For production, place the complete `data/` directory on persistent storage, configure the bootstrap administrator before first startup, and keep database plus file backups.
 
 ## Database model
 
@@ -390,6 +412,7 @@ CiteCanvas writes secret-safe JSON lines to standard output and standard error, 
 | `openai.request_retry` / `openai.request_failed` | OpenAI authentication, quota, network, or provider problem |
 | `startup.degraded` | HTTP remains available, but a required dependency failed |
 | `startup.failed` | The application could not open its HTTP listener |
+| `health.degraded` | Request-ID-linked copy of the sanitized dependency error |
 | `http.request_completed` | Request ID, route, status, and duration |
 
 Each failure includes an error code and, when recognized, an actionable `hint`. Passwords, API keys, authorization headers, cookies, and credentials embedded in database URLs are redacted.
@@ -406,6 +429,17 @@ For Plesk Node.js Toolkit, configure:
 - Port: do not hardcode or override it in Plesk. CiteCanvas listens on the dynamic `process.env.PORT` supplied by Passenger.
 
 Run **NPM Install**, run the `build` script, and restart the application after changing code or environment variables. `/api/health` opens before database initialization; a dependency problem therefore returns a quick JSON `503` response instead of making the reverse proxy wait until it produces a `504`.
+
+### Back up an existing Plesk index before enabling authentication
+
+The migration preserves the existing index, but take one deployment backup before updating production:
+
+```bash
+docker exec pgvector pg_dump -U postgres -d mydb -Fc > mydb-before-auth.dump
+tar -czf citecanvas-data-before-auth.tar.gz /absolute/path/to/citecanvas/data
+```
+
+The database dump contains document records, chunks, embeddings, visual descriptions, conversations, and usage. The `data/` archive contains retained source PDFs and rendered page images. Keep the production `data/` directory in place when deploying the updated application; no PDF re-upload or reindex is required.
 
 Common connection codes:
 
@@ -445,6 +479,6 @@ Exact duplicates are intentionally ignored after successful indexing. Failed doc
 ## Security notes
 
 - Never commit `.env` or expose the OpenAI key in browser code.
-- Validate authentication and authorization before deploying beyond a trusted environment.
+- Use unique administrator and user passwords, disable accounts that no longer need access, and keep session cookies behind HTTPS.
 - Review cited pages before making safety-critical, legal, medical, financial, or hardware decisions.
 - Configure backups for PostgreSQL and persistent rendered-image storage.

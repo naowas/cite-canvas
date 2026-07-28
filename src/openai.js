@@ -73,6 +73,16 @@ function imageDetailForModel(model, requestedDetail) {
   return supportsOriginal ? 'original' : 'high';
 }
 
+function selectAnswerImages(sources, visualIntent, limit = config.maxAnswerImages) {
+  if (!visualIntent) return [];
+  const seenImages = new Set();
+  return sources.filter((source) => {
+    if (!source.image_data_url || seenImages.has(source.image_id)) return false;
+    seenImages.add(source.image_id);
+    return true;
+  }).slice(0, limit);
+}
+
 async function describePageImage({ dataUrl, pageNumber, pageText = '' }) {
   const startedAt = Date.now();
   const response = await withRetry(() => getClient().responses.create({
@@ -132,13 +142,7 @@ async function streamGroundedAnswer({
     type: 'input_text',
     text: `${recentHistory ? `Recent conversation:\n${recentHistory}\n\n` : ''}Document excerpts:\n${context}\n\nQuestion: ${question}`,
   }];
-  const seenImages = new Set();
-  const visualSources = sources.filter((source) => {
-    if (!source.image_data_url || seenImages.has(source.image_id)) return false;
-    if (!visualIntent && source.source_kind !== 'visual') return false;
-    seenImages.add(source.image_id);
-    return true;
-  }).slice(0, config.maxAnswerImages);
+  const visualSources = selectAnswerImages(sources, visualIntent);
   visualSources.forEach((source) => {
     const sourceNumber = sources.indexOf(source) + 1;
     inputContent.push({
@@ -181,5 +185,5 @@ async function streamGroundedAnswer({
 }
 
 module.exports = {
-  describePageImage, embedTexts, imageDetailForModel, streamGroundedAnswer,
+  describePageImage, embedTexts, imageDetailForModel, selectAnswerImages, streamGroundedAnswer,
 };

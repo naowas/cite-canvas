@@ -26,6 +26,22 @@
 }
 
 @layer components {
+  .auth-gate { @apply grid min-h-full place-items-center bg-[radial-gradient(circle_at_top_left,_#eeebff,_transparent_42%),linear-gradient(145deg,_#f8f9fc,_#eef0f7)] p-5; }
+  .auth-card { @apply w-[min(440px,100%)] rounded-3xl border border-white/80 bg-white/95 p-8 shadow-2xl shadow-slate-900/10 backdrop-blur-xl; }
+  .auth-brand { @apply flex items-center gap-3; }
+  .auth-brand img { @apply size-12; }
+  .auth-brand strong, .auth-brand span { @apply block; }
+  .auth-brand strong { @apply text-xl font-extrabold tracking-tight; }
+  .auth-brand span { @apply text-xs text-ink-500; }
+  .auth-copy { @apply my-8; }
+  .auth-copy h1 { @apply mb-2 mt-0 text-3xl font-extrabold tracking-tight; }
+  .auth-copy > p:last-child { @apply mb-0 text-sm text-ink-500; }
+  .auth-form { @apply grid gap-4; }
+  .auth-form label { @apply grid gap-1.5 text-xs font-bold text-ink-700; }
+  .auth-form input { @apply h-11 rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm outline-0 transition focus:border-brand-500 focus:bg-white focus:ring-4 focus:ring-brand-100; }
+  .auth-form button { @apply mt-1 h-11 cursor-pointer rounded-xl border-0 bg-brand-600 text-sm font-bold text-white shadow-lg shadow-brand-500/20 transition hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50; }
+  .auth-error { @apply m-0 rounded-xl bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700; }
+
   .app-shell { @apply grid min-h-full grid-cols-[300px_minmax(0,1fr)]; }
   .sidebar { @apply sticky top-0 flex h-screen flex-col overflow-hidden border-r border-slate-200/80 bg-white px-5 py-6; }
   .brand-row { @apply flex items-center gap-3; }
@@ -96,7 +112,10 @@
   .assistant-title i { @apply mr-1 inline-block size-1.5 rounded-full bg-emerald-500; }
   .text-button { @apply ml-auto inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-[11px] font-bold shadow-sm transition hover:border-brand-500/25 hover:bg-brand-100/40 hover:text-brand-700; }
   .activity-button + .text-button { @apply ml-2; }
+  .logout-button { @apply ml-2; }
   .text-button svg { @apply size-3.5; }
+  .current-user { @apply ml-auto max-w-52 overflow-hidden text-ellipsis whitespace-nowrap rounded-full bg-slate-100 px-3 py-1.5 text-[9px] font-semibold text-ink-500; }
+  .current-user + .text-button { @apply ml-2; }
   .icon-button { @apply grid size-9 cursor-pointer place-items-center rounded-xl border-0 bg-transparent p-0; }
   .menu-button { @apply mr-2 hidden; }
 
@@ -215,6 +234,21 @@
   .log-entry strong { @apply block text-[10px] font-semibold; }
   .log-entry span { @apply mt-0.5 block text-[9px] text-ink-500; }
 
+  .user-create-form { @apply grid grid-cols-[minmax(0,1fr)_auto] gap-2 rounded-xl border border-slate-200 bg-white p-3; }
+  .user-create-form input, .user-create-form select { @apply min-w-0 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-[10px] outline-0 focus:border-brand-500; }
+  .user-create-form input[type="password"] { @apply col-span-2; }
+  .user-create-form select { @apply bg-white; }
+  .user-create-form button { @apply cursor-pointer rounded-lg border-0 bg-brand-600 px-3 py-2 text-[10px] font-bold text-white; }
+  .user-list { @apply mt-2 grid gap-2; }
+  .user-row { @apply flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2.5; }
+  .user-row.inactive { @apply opacity-55; }
+  .user-row > div { @apply min-w-0 flex-1; }
+  .user-row strong, .user-row span { @apply block overflow-hidden text-ellipsis whitespace-nowrap; }
+  .user-row strong { @apply text-[10px] font-bold; }
+  .user-row span { @apply text-[9px] text-ink-500; }
+  .user-row button { @apply cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-1 text-[9px] font-semibold text-ink-500 hover:border-rose-200 hover:text-rose-600; }
+  .user-row small { @apply rounded-full bg-brand-100 px-2 py-1 text-[8px] font-bold text-brand-700; }
+
   .image-viewer { @apply fixed inset-0 z-[60] grid place-items-center bg-slate-950/85 p-5 backdrop-blur-md; }
   .image-viewer-panel { @apply relative flex max-h-[94vh] w-[min(1100px,96vw)] flex-col overflow-hidden rounded-2xl bg-white shadow-2xl; }
   .image-viewer-head { @apply flex items-center gap-3 border-b border-slate-200 px-4 py-3; }
@@ -255,4 +289,6 @@
   .visual-grid { @apply grid-cols-1; }
   .visual-card > img { @apply h-[360px]; }
   .assistant-title strong { @apply max-w-[34vw]; }
+  .current-user { @apply hidden; }
+  .auth-card { @apply p-6; }
 }

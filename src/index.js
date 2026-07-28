@@ -24,8 +24,13 @@ const {
 const {
   databaseTarget, runtimeLog, sanitizeError,
 } = require('./logger');
+const {
+  bootstrapAdmin, createUser, listUsers, login, logout, requireAdmin, requireAuth,
+  requireSameOrigin, sessionCookie, updateUser,
+} = require('./auth');
 
 const app = express();
+app.set('trust proxy', 1);
 const DATA_ROOT = path.join(__dirname, '..', 'data');
 const startupState = {
   status: 'starting',
@@ -74,6 +79,12 @@ app.get('/api/health', async (req, res) => {
   const startedAt = Date.now();
   const openaiStatus = process.env.OPENAI_API_KEY ? 'configured' : 'missing_key';
   if (startupState.status !== 'ready') {
+    runtimeLog('error', 'health.degraded', 'Health check requested while application dependencies are unavailable.', {
+      requestId: req.requestId,
+      status: startupState.status,
+      phase: startupState.phase,
+      error: startupState.error,
+    });
     return res.status(503).json({
       ok: false,
       requestId: req.requestId,
@@ -99,6 +110,7 @@ app.get('/api/health', async (req, res) => {
       services: {
         database: 'connected',
         openai: openaiStatus,
+        authentication: 'ready',
       },
       uptimeMs: Date.now() - startupState.startedAt,
       durationMs: Date.now() - startedAt,
@@ -132,6 +144,97 @@ app.use('/api', (req, res, next) => {
   });
 });
 
+app.use('/api', requireSameOrigin);
+
+app.post('/api/auth/login', async (req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const result = await login(req.body.email, req.body.password, req);
+    if (!result) {
+      await logEvent('warning', 'auth.login_failed', 'An authentication attempt failed.', {
+        requestId: req.requestId,
+      });
+      return res.status(401).json({
+        requestId: req.requestId,
+        error: 'Invalid email or password.',
+      });
+    }
+    res.setHeader('Set-Cookie', sessionCookie(result.token, req));
+    await logEvent('info', 'auth.login_succeeded', 'A user signed in.', {
+      requestId: req.requestId,
+      userId: result.user.id,
+      role: result.user.role,
+    });
+    return res.json({ user: result.user });
+  } catch (error) {
+    if (error.status === 429) {
+      return res.status(429).json({ requestId: req.requestId, error: error.message });
+    }
+    return next(error);
+  }
+});
+
+app.post('/api/auth/logout', async (req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    await logout(req);
+    res.setHeader('Set-Cookie', sessionCookie('', req, 0));
+    return res.status(204).end();
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.get('/api/auth/me', requireAuth, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  return res.json({ user: req.user });
+});
+
+app.use('/api', requireAuth);
+
+app.get('/api/admin/users', requireAdmin, async (_req, res, next) => {
+  try {
+    return res.json({ users: await listUsers() });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.post('/api/admin/users', requireAdmin, async (req, res, next) => {
+  try {
+    const user = await createUser(req.body);
+    await logEvent('info', 'auth.user_created', 'An administrator created a user.', {
+      actorUserId: req.user.id,
+      userId: user.id,
+      role: user.role,
+    });
+    return res.status(201).json({ user });
+  } catch (error) {
+    if (error.code === '23505') return res.status(409).json({ error: 'That email address already exists.' });
+    if (/email|password/i.test(error.message)) return res.status(400).json({ error: error.message });
+    return next(error);
+  }
+});
+
+app.patch('/api/admin/users/:id', requireAdmin, async (req, res, next) => {
+  try {
+    const user = await updateUser(req.params.id, req.body, req.user);
+    if (!user) return res.status(404).json({ error: 'User not found.' });
+    await logEvent('info', 'auth.user_updated', 'An administrator updated a user.', {
+      actorUserId: req.user.id,
+      userId: user.id,
+      role: user.role,
+      active: user.active,
+    });
+    return res.json({ user });
+  } catch (error) {
+    if (/password|administrator|deactivate/i.test(error.message)) {
+      return res.status(400).json({ error: error.message });
+    }
+    return next(error);
+  }
+});
+
 app.get('/api/documents', async (_req, res, next) => {
   try {
     res.json({ documents: await getDocuments() });
@@ -155,9 +258,9 @@ app.get('/api/images/:id', async (req, res, next) => {
   }
 });
 
-app.get('/api/conversations', async (_req, res, next) => {
+app.get('/api/conversations', async (req, res, next) => {
   try {
-    res.json({ conversations: await getConversations() });
+    res.json({ conversations: await getConversations(req.user.id) });
   } catch (error) {
     next(error);
   }
@@ -165,7 +268,7 @@ app.get('/api/conversations', async (_req, res, next) => {
 
 app.get('/api/conversations/:id', async (req, res, next) => {
   try {
-    const conversation = await getConversation(req.params.id);
+    const conversation = await getConversation(req.params.id, req.user.id);
     if (!conversation) return res.status(404).json({ error: 'Conversation not found.' });
     return res.json({ conversation });
   } catch (error) {
@@ -175,7 +278,7 @@ app.get('/api/conversations/:id', async (req, res, next) => {
 
 app.delete('/api/conversations/:id', async (req, res, next) => {
   try {
-    const { rowCount } = await deleteConversation(req.params.id);
+    const { rowCount } = await deleteConversation(req.params.id, req.user.id);
     if (!rowCount) return res.status(404).json({ error: 'Conversation not found.' });
     await logEvent('info', 'conversation.deleted', 'Conversation history deleted.', { conversationId: req.params.id });
     return res.status(204).end();
@@ -184,7 +287,7 @@ app.delete('/api/conversations/:id', async (req, res, next) => {
   }
 });
 
-app.get('/api/usage', async (req, res, next) => {
+app.get('/api/usage', requireAdmin, async (req, res, next) => {
   try {
     res.json(await getUsageSummary(req.query.days));
   } catch (error) {
@@ -192,7 +295,7 @@ app.get('/api/usage', async (req, res, next) => {
   }
 });
 
-app.get('/api/logs', async (req, res, next) => {
+app.get('/api/logs', requireAdmin, async (req, res, next) => {
   const limit = Math.max(1, Math.min(Number(req.query.limit) || 80, 250));
   const level = ['info', 'warning', 'error'].includes(req.query.level) ? req.query.level : null;
   try {
@@ -208,7 +311,7 @@ app.get('/api/logs', async (req, res, next) => {
   }
 });
 
-app.post('/api/documents', upload.single('file'), async (req, res, next) => {
+app.post('/api/documents', requireAdmin, upload.single('file'), async (req, res, next) => {
   if (!req.file) return res.status(400).json({ error: 'Choose a PDF to upload.' });
   let savedDocumentId = null;
   try {
@@ -281,7 +384,7 @@ app.post('/api/documents', upload.single('file'), async (req, res, next) => {
   }
 });
 
-app.post('/api/documents/:id/reindex', async (req, res, next) => {
+app.post('/api/documents/:id/reindex', requireAdmin, async (req, res, next) => {
   try {
     const { rows } = await pool.query(`
       SELECT * FROM rag_documents WHERE id = $1
@@ -317,7 +420,7 @@ app.post('/api/documents/:id/reindex', async (req, res, next) => {
   }
 });
 
-app.delete('/api/documents/:id', async (req, res, next) => {
+app.delete('/api/documents/:id', requireAdmin, async (req, res, next) => {
   try {
     const { rowCount } = await pool.query('DELETE FROM rag_documents WHERE id = $1', [req.params.id]);
     if (!rowCount) return res.status(404).json({ error: 'Document not found.' });
@@ -349,16 +452,16 @@ app.post('/api/chat', async (req, res, next) => {
   let createdConversation = false;
   try {
     if (requestedConversationId) {
-      conversation = await getConversation(requestedConversationId);
+      conversation = await getConversation(requestedConversationId, req.user.id);
       if (!conversation) return res.status(404).json({ error: 'Conversation not found.' });
     } else {
-      conversation = await createConversation(question);
+      conversation = await createConversation(question, req.user.id);
       createdConversation = true;
     }
     const history = await getRecentHistory(conversation.id);
     const result = await prepareAnswer(question, history, conversation.id);
     if (!result.stream) {
-      if (createdConversation) await deleteConversation(conversation.id);
+      if (createdConversation) await deleteConversation(conversation.id, req.user.id);
       return res.status(409).json({
         error: 'I could not find relevant information in the ready documents. Try another question or update the knowledge base.',
       });
@@ -539,6 +642,8 @@ async function start() {
     await verifyDatabaseConnection();
     startupState.phase = 'database_schema';
     await initDb();
+    startupState.phase = 'authentication_bootstrap';
+    await bootstrapAdmin();
     startupState.phase = 'application_log';
     await logEvent('info', 'application.started', 'CiteCanvas application started.', {
       chatModel: config.chatModel,

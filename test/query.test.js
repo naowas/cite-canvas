@@ -63,3 +63,40 @@ test('retrieved text and visual chunks from the same PDF page collapse into one 
   assert.match(collapsed[0].content, /battery positive/);
   assert.match(collapsed[0].content, /2A fuse/);
 });
+
+test('ordinary text retrieval does not inherit visual content or page images', () => {
+  const common = {
+    document_id: 'doc-1',
+    document_name: 'Manual.pdf',
+    page_number: 12,
+    similarity: 0.7,
+    retrieval_score: 0.03,
+    image_id: 'image-1',
+    image_storage_path: '/tmp/page.png',
+    image_mime_type: 'image/png',
+  };
+  const collapsed = collapseSourcesByPage([
+    { ...common, id: 1, source_kind: 'text', content: 'Refunds take five business days.' },
+    {
+      ...common,
+      id: 2,
+      source_kind: 'visual',
+      content: 'A screenshot shows a blue refund button.',
+      retrieval_score: 0.029,
+    },
+  ], 8, false);
+
+  assert.equal(collapsed.length, 1);
+  assert.equal(collapsed[0].source_kind, 'text');
+  assert.equal(collapsed[0].image_id, null);
+  assert.equal(collapsed[0].image_storage_path, null);
+  assert.equal(collapsed[0].content, 'Refunds take five business days.');
+});
+
+test('ambiguous text terms do not trigger visual retrieval', () => {
+  assert.equal(isVisualIntent('How do I process a wire transfer?'), false);
+  assert.equal(isVisualIntent('Show the refund policy'), false);
+  assert.equal(isVisualIntent('Where can I see account status?'), false);
+  assert.equal(isVisualIntent('Show the wiring diagram'), true);
+  assert.equal(isVisualIntent('What does the dashboard look like?'), true);
+});
