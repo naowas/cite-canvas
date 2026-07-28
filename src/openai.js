@@ -1,5 +1,6 @@
 const OpenAI = require('openai');
 const { config } = require('./config');
+const { runtimeLog, sanitizeError } = require('./logger');
 
 let client;
 
@@ -13,7 +14,7 @@ function getClient() {
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function withRetry(operation, attempts = 4) {
+async function withRetry(operation, attempts = 4, context = {}) {
   let lastError;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
@@ -21,8 +22,28 @@ async function withRetry(operation, attempts = 4) {
     } catch (error) {
       lastError = error;
       const retryable = error?.status === 429 || error?.status >= 500;
-      if (!retryable || attempt === attempts - 1) throw error;
-      await delay(750 * (2 ** attempt) + Math.floor(Math.random() * 250));
+      const finalAttempt = attempt === attempts - 1;
+      if (!retryable || finalAttempt) {
+        runtimeLog('error', 'openai.request_failed', 'An OpenAI API request failed.', {
+          operation: context.operation || 'unknown',
+          model: context.model,
+          attempt: attempt + 1,
+          maxAttempts: attempts,
+          retryable,
+          error: sanitizeError(error),
+        });
+        throw error;
+      }
+      const retryDelayMs = 750 * (2 ** attempt) + Math.floor(Math.random() * 250);
+      runtimeLog('warning', 'openai.request_retry', 'Retrying an OpenAI API request.', {
+        operation: context.operation || 'unknown',
+        model: context.model,
+        attempt: attempt + 1,
+        maxAttempts: attempts,
+        retryDelayMs,
+        error: sanitizeError(error),
+      });
+      await delay(retryDelayMs);
     }
   }
   throw lastError;
@@ -35,7 +56,7 @@ async function embedTexts(texts) {
     model: config.embeddingModel,
     input: texts,
     encoding_format: 'float',
-  }));
+  }), 4, { operation: 'embeddings.create', model: config.embeddingModel });
   return {
     embeddings: response.data
       .sort((a, b) => a.index - b.index)
@@ -87,7 +108,7 @@ async function describePageImage({ dataUrl, pageNumber, pageText = '' }) {
       ],
     }],
     text: { verbosity: 'high' },
-  }));
+  }), 4, { operation: 'responses.create.visual_index', model: config.visionModel });
   return {
     description: String(response.output_text || '').trim(),
     usage: response.usage || {},
@@ -137,7 +158,7 @@ async function streamGroundedAnswer({
   const answerModel = visualIntent && visualSources.length > 0
     ? config.visionModel
     : config.chatModel;
-  return getClient().responses.create({
+  return withRetry(() => getClient().responses.create({
     model: answerModel,
     stream: true,
     instructions: [
@@ -156,7 +177,7 @@ async function streamGroundedAnswer({
       'Put source citations in the explanatory prose outside the Mermaid block so diagram syntax stays valid.',
     ].join(' '),
     input: [{ role: 'user', content: inputContent }],
-  });
+  }), 4, { operation: 'responses.create.answer', model: answerModel });
 }
 
 module.exports = {

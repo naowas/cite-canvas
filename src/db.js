@@ -1,5 +1,8 @@
 const { Pool } = require('pg');
 const { databaseConfig } = require('./config');
+const {
+  databaseTarget, runtimeLog, sanitizeError,
+} = require('./logger');
 
 const pool = new Pool({
   ...databaseConfig(),
@@ -8,9 +11,22 @@ const pool = new Pool({
   connectionTimeoutMillis: 8_000,
 });
 
-async function initDb() {
-  await pool.query('CREATE EXTENSION IF NOT EXISTS vector');
+pool.on('error', (error) => {
+  const target = databaseTarget();
+  runtimeLog('error', 'database.pool_error', 'An idle PostgreSQL connection failed.', {
+    database: target,
+    error: sanitizeError(error, target),
+  });
+});
 
+async function initDb() {
+  let phase = 'vector_extension';
+  const startedAt = Date.now();
+  runtimeLog('info', 'database.schema_start', 'Checking PostgreSQL extension, tables, and indexes.');
+  try {
+    await pool.query('CREATE EXTENSION IF NOT EXISTS vector');
+
+    phase = 'documents_schema';
   await pool.query(`
     CREATE TABLE IF NOT EXISTS rag_documents (
       id UUID PRIMARY KEY,
@@ -38,6 +54,7 @@ async function initDb() {
   await pool.query(`ALTER TABLE rag_documents ADD COLUMN IF NOT EXISTS storage_path TEXT`);
   await pool.query(`ALTER TABLE rag_documents ADD COLUMN IF NOT EXISTS index_version INTEGER NOT NULL DEFAULT 1`);
 
+    phase = 'images_schema';
   await pool.query(`
     CREATE TABLE IF NOT EXISTS rag_images (
       id UUID PRIMARY KEY,
@@ -53,6 +70,7 @@ async function initDb() {
     )
   `);
 
+    phase = 'chunks_schema';
   await pool.query(`
     CREATE TABLE IF NOT EXISTS rag_chunks (
       id BIGSERIAL PRIMARY KEY,
@@ -74,6 +92,7 @@ async function initDb() {
     GENERATED ALWAYS AS (to_tsvector('simple', content)) STORED
   `);
 
+    phase = 'conversations_schema';
   await pool.query(`
     CREATE TABLE IF NOT EXISTS rag_conversations (
       id UUID PRIMARY KEY,
@@ -101,6 +120,7 @@ async function initDb() {
     )
   `);
 
+    phase = 'usage_and_logs_schema';
   await pool.query(`
     CREATE TABLE IF NOT EXISTS rag_usage_events (
       id BIGSERIAL PRIMARY KEY,
@@ -134,6 +154,7 @@ async function initDb() {
     )
   `);
 
+    phase = 'indexes';
   await pool.query(`
     CREATE INDEX IF NOT EXISTS rag_chunks_embedding_hnsw
     ON rag_chunks USING hnsw (embedding vector_cosine_ops)
@@ -151,6 +172,7 @@ async function initDb() {
   await pool.query(`CREATE INDEX IF NOT EXISTS rag_usage_created_idx ON rag_usage_events (created_at DESC)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS rag_logs_created_idx ON rag_app_logs (created_at DESC)`);
 
+    phase = 'interrupted_ingestion_cleanup';
   await pool.query(`
     UPDATE rag_documents
     SET status = 'failed',
@@ -158,6 +180,19 @@ async function initDb() {
         updated_at = NOW()
     WHERE status IN ('queued', 'processing')
   `);
+    runtimeLog('info', 'database.schema_ready', 'PostgreSQL schema and pgvector indexes are ready.', {
+      durationMs: Date.now() - startedAt,
+    });
+  } catch (error) {
+    const target = databaseTarget();
+    runtimeLog('error', 'database.schema_failed', 'PostgreSQL initialization failed.', {
+      phase,
+      durationMs: Date.now() - startedAt,
+      database: target,
+      error: sanitizeError(error, target),
+    });
+    throw error;
+  }
 }
 
 async function getDocuments() {

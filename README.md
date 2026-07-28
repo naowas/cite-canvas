@@ -285,6 +285,7 @@ Open **Activity** to review request counts, input/output tokens, cached tokens, 
 | `RETRIEVAL_CANDIDATE_MULTIPLIER` | `5` | Candidate pool multiplier before page fusion |
 | `MIN_SIMILARITY` | `0.25` | Minimum cosine-similarity threshold |
 | `MAX_ANSWER_IMAGES` | `3` | Maximum retrieved page images sent per answer |
+| `REQUEST_LOGGING` | `true` | Emit one structured completion log for every API request |
 
 ### PDF and visual indexing
 
@@ -356,10 +357,50 @@ curl http://localhost:3000/api/health
 Expected health response:
 
 ```json
-{"ok":true,"openaiConfigured":true}
+{
+  "ok": true,
+  "requestId": "4bca9db3-...",
+  "openaiConfigured": true,
+  "services": {
+    "database": "connected",
+    "openai": "configured"
+  },
+  "durationMs": 3
+}
 ```
 
 ## Troubleshooting
+
+### Diagnosing a Plesk deployment
+
+CiteCanvas writes secret-safe JSON lines to standard output and standard error, so they appear in the Node.js application logs collected by Plesk. Restart the application and inspect the first failing event:
+
+| Event | Meaning |
+| --- | --- |
+| `startup.begin` | Effective runtime, port, models, and sanitized database target |
+| `deployment.container_hostname` | A local Lerd hostname was copied into the Plesk configuration |
+| `storage.ready` | The persistent `data/` directory is readable and writable |
+| `database.connecting` / `database.connected` | PostgreSQL connection attempt and successful target |
+| `database.connection_failed` | DNS, port, firewall, credentials, TLS, or database connection problem |
+| `database.schema_failed` | pgvector, permission, table, or index initialization problem |
+| `openai.request_retry` / `openai.request_failed` | OpenAI authentication, quota, network, or provider problem |
+| `startup.failed` | Startup phase that prevented the web server from listening |
+| `http.request_completed` | Request ID, route, status, and duration |
+
+Each failure includes an error code and, when recognized, an actionable `hint`. Passwords, API keys, authorization headers, cookies, and credentials embedded in database URLs are redacted.
+
+The example development value `DB_HOST=lerd-postgres-pgvector` only resolves inside the local Lerd container network. If that value was copied to Plesk, replace it with the PostgreSQL hostname or IP reachable from the Plesk server. Verify `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, and `DB_PASSWORD` at the same time. Then restart the Node.js application and request `/api/health`; use its `X-Request-ID` header to find the corresponding log line.
+
+Common connection codes:
+
+- `ENOTFOUND` or `EAI_AGAIN`: hostname or DNS problem.
+- `ECONNREFUSED`: wrong port, stopped service, or PostgreSQL is not listening on that interface.
+- `ETIMEDOUT`: firewall, routing, or allow-list problem.
+- `28P01`: PostgreSQL username or password is incorrect.
+- `3D000`: the configured database does not exist.
+- `42501`: the database user lacks a required permission.
+
+Set `REQUEST_LOGGING=false` after diagnosis if successful per-request log lines are too noisy. Startup, database, OpenAI, and failure logs remain enabled.
 
 ### `OPENAI_API_KEY is not configured`
 

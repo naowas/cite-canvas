@@ -6,6 +6,7 @@ const { config } = require('./config');
 const { chunkPages, normalizeText } = require('./chunking');
 const { describePageImage, embedTexts } = require('./openai');
 const { logEvent, recordUsage } = require('./observability');
+const { sanitizeError } = require('./logger');
 const {
   removeDocumentImages, savePageImage, selectVisualPageNumbers,
 } = require('./images');
@@ -189,9 +190,9 @@ async function ingestDocument(documentId, filePath) {
       WHERE id = $1
     `, [documentId, String(error.message || error).slice(0, 1000)]);
     await logEvent('error', 'ingestion.failed', 'Document indexing failed.', {
-      documentId, error: String(error.message || error).slice(0, 500),
+      documentId,
+      error: sanitizeError(error),
     });
-    console.error(`Ingestion failed for ${documentId}:`, error);
   } finally {
     await parser?.destroy().catch(() => {});
   }

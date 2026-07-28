@@ -1,4 +1,7 @@
 const { pool } = require('./db');
+const {
+  redactMetadata, runtimeLog, sanitizeError,
+} = require('./logger');
 
 function normalizeUsage(usage = {}) {
   const inputTokens = usage.input_tokens ?? usage.prompt_tokens ?? 0;
@@ -28,13 +31,18 @@ async function recordUsage({ kind, model, usage, documentId = null, conversation
 }
 
 async function logEvent(level, eventType, message, metadata = {}) {
+  const safeMetadata = redactMetadata(metadata);
+  runtimeLog(level, eventType, message, safeMetadata);
   try {
     await pool.query(`
       INSERT INTO rag_app_logs (level, event_type, message, metadata)
       VALUES ($1, $2, $3, $4::jsonb)
-    `, [level, eventType, message, JSON.stringify(metadata)]);
+    `, [level, eventType, message, JSON.stringify(safeMetadata)]);
   } catch (error) {
-    console.error('Unable to persist application log:', error.message);
+    runtimeLog('error', 'logging.persistence_failed', 'Unable to persist an application log to PostgreSQL.', {
+      failedEvent: eventType,
+      error: sanitizeError(error),
+    });
   }
 }
 

@@ -1,7 +1,10 @@
 require('dotenv').config();
 
 const { createHash, randomUUID } = require('node:crypto');
-const { readFile, unlink } = require('node:fs/promises');
+const { constants } = require('node:fs');
+const {
+  access, mkdir, readFile, unlink,
+} = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const express = require('express');
@@ -18,8 +21,12 @@ const { recordUsage, logEvent, getUsageSummary } = require('./observability');
 const {
   removeDocumentFile, removeDocumentImages, saveDocumentFile,
 } = require('./images');
+const {
+  databaseTarget, runtimeLog, sanitizeError,
+} = require('./logger');
 
 const app = express();
+const DATA_ROOT = path.join(__dirname, '..', 'data');
 const upload = multer({
   dest: tmpdir(),
   limits: { fileSize: config.uploadLimitMb * 1024 * 1024, files: 1 },
@@ -31,6 +38,24 @@ const upload = multer({
 
 app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb' }));
+app.use('/api', (req, res, next) => {
+  const requestId = randomUUID();
+  const startedAt = Date.now();
+  req.requestId = requestId;
+  res.setHeader('X-Request-ID', requestId);
+  res.on('finish', () => {
+    if (!config.requestLogging) return;
+    const level = res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warning' : 'info';
+    runtimeLog(level, 'http.request_completed', 'API request completed.', {
+      requestId,
+      method: req.method,
+      path: req.path,
+      status: res.statusCode,
+      durationMs: Date.now() - startedAt,
+    });
+  });
+  next();
+});
 app.use('/vendor/mermaid', express.static(path.join(__dirname, '..', 'node_modules', 'mermaid', 'dist'), {
   fallthrough: false,
   immutable: true,
@@ -38,12 +63,33 @@ app.use('/vendor/mermaid', express.static(path.join(__dirname, '..', 'node_modul
 }));
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
-app.get('/api/health', async (_req, res) => {
+app.get('/api/health', async (req, res) => {
+  const startedAt = Date.now();
   try {
     await pool.query('SELECT 1');
-    res.json({ ok: true, openaiConfigured: Boolean(process.env.OPENAI_API_KEY) });
+    res.json({
+      ok: true,
+      requestId: req.requestId,
+      openaiConfigured: Boolean(process.env.OPENAI_API_KEY),
+      services: {
+        database: 'connected',
+        openai: process.env.OPENAI_API_KEY ? 'configured' : 'missing_key',
+      },
+      durationMs: Date.now() - startedAt,
+    });
   } catch (error) {
-    res.status(503).json({ ok: false, error: error.message });
+    const target = databaseTarget();
+    runtimeLog('error', 'health.database_failed', 'The health check could not reach PostgreSQL.', {
+      requestId: req.requestId,
+      database: target,
+      error: sanitizeError(error, target),
+    });
+    res.status(503).json({
+      ok: false,
+      requestId: req.requestId,
+      services: { database: 'unavailable' },
+      error: 'Database unavailable. Check the Plesk application logs with this request ID.',
+    });
   }
 });
 
@@ -331,33 +377,134 @@ app.post('/api/chat', async (req, res, next) => {
     return res.end();
   } catch (error) {
     await logEvent('error', 'chat.failed', 'Answer generation failed.', {
-      conversationId: conversation?.id || null, error: String(error.message || error).slice(0, 500),
+      requestId: req.requestId,
+      conversationId: conversation?.id || null,
+      error: sanitizeError(error),
     });
     if (!res.headersSent) return next(error);
-    res.write(`event: error\ndata: ${JSON.stringify({ error: error.message })}\n\n`);
+    res.write(`event: error\ndata: ${JSON.stringify({
+      error: 'Answer generation failed. Check the application logs using the request ID.',
+      requestId: req.requestId,
+    })}\n\n`);
     return res.end();
   }
 });
 
-app.use((error, _req, res, _next) => {
-  console.error(error);
+app.use((error, req, res, _next) => {
   const status = error instanceof multer.MulterError || error.message?.includes('PDF') ? 400 : 500;
   logEvent(status === 500 ? 'error' : 'warning', 'request.failed', 'An API request failed.', {
-    status, error: String(error.message || error).slice(0, 500),
+    requestId: req.requestId,
+    method: req.method,
+    path: req.path,
+    status,
+    error: sanitizeError(error),
   });
-  res.status(status).json({ error: status === 500 ? 'Something went wrong.' : error.message, detail: error.message });
+  res.status(status).json({
+    requestId: req.requestId,
+    error: status === 500 ? 'Something went wrong. Check the application logs using the request ID.' : error.message,
+  });
 });
 
-async function start() {
-  await initDb();
-  await logEvent('info', 'application.started', 'CiteCanvas application started.', { model: config.chatModel });
-  app.listen(config.port, '0.0.0.0', () => {
-    console.log(`CiteCanvas is listening on port ${config.port}`);
+async function verifyStorage() {
+  const startedAt = Date.now();
+  await mkdir(DATA_ROOT, { recursive: true });
+  await access(DATA_ROOT, constants.R_OK | constants.W_OK);
+  runtimeLog('info', 'storage.ready', 'Persistent data directory is readable and writable.', {
+    path: DATA_ROOT,
+    durationMs: Date.now() - startedAt,
   });
 }
 
-start().catch((error) => {
-  console.error('Unable to start CiteCanvas:', error);
+async function verifyDatabaseConnection() {
+  const target = databaseTarget();
+  const startedAt = Date.now();
+  runtimeLog('info', 'database.connecting', 'Connecting to PostgreSQL.', { database: target });
+  try {
+    const { rows } = await pool.query(`
+      SELECT current_database() AS database,
+             current_user AS user,
+             current_setting('server_version') AS server_version
+    `);
+    runtimeLog('info', 'database.connected', 'PostgreSQL connection established.', {
+      database: {
+        ...target,
+        connectedDatabase: rows[0].database,
+        connectedUser: rows[0].user,
+        serverVersion: rows[0].server_version,
+      },
+      durationMs: Date.now() - startedAt,
+    });
+  } catch (error) {
+    runtimeLog('error', 'database.connection_failed', 'Could not connect to PostgreSQL.', {
+      database: target,
+      durationMs: Date.now() - startedAt,
+      error: sanitizeError(error, target),
+    });
+    throw error;
+  }
+}
+
+async function start() {
+  let phase = 'configuration';
+  const target = databaseTarget();
+  runtimeLog('info', 'startup.begin', 'Starting CiteCanvas.', {
+    runtime: {
+      node: process.version,
+      nodeEnv: process.env.NODE_ENV || 'development',
+      platform: process.platform,
+      pid: process.pid,
+      cwd: process.cwd(),
+      port: config.port,
+    },
+    database: target,
+    openai: {
+      configured: Boolean(process.env.OPENAI_API_KEY),
+      chatModel: config.chatModel,
+      visionModel: config.visionModel,
+      embeddingModel: config.embeddingModel,
+    },
+  });
+  if (/^lerd-/i.test(String(target.host || ''))) {
+    runtimeLog('warning', 'deployment.container_hostname', 'The configured database hostname is intended for the local Lerd container network.', {
+      database: target,
+      hint: `Plesk usually cannot resolve "${target.host}". Set DB_HOST or DATABASE_URL to a PostgreSQL address reachable from the Plesk server.`,
+    });
+  }
+  if (!process.env.OPENAI_API_KEY) {
+    runtimeLog('warning', 'openai.missing_key', 'OPENAI_API_KEY is not configured; ingestion and chat requests will fail.');
+  }
+
+  try {
+    phase = 'storage';
+    await verifyStorage();
+    phase = 'database_connection';
+    await verifyDatabaseConnection();
+    phase = 'database_schema';
+    await initDb();
+    phase = 'application_log';
+    await logEvent('info', 'application.started', 'CiteCanvas application started.', {
+      chatModel: config.chatModel,
+      visionModel: config.visionModel,
+    });
+    phase = 'http_listener';
+    await new Promise((resolve, reject) => {
+      const server = app.listen(config.port, '0.0.0.0', resolve);
+      server.once('error', reject);
+    });
+    runtimeLog('info', 'startup.ready', 'CiteCanvas is accepting HTTP requests.', {
+      address: '0.0.0.0',
+      port: config.port,
+    });
+  } catch (error) {
+    runtimeLog('error', 'startup.failed', 'CiteCanvas startup failed.', {
+      phase,
+      error: sanitizeError(error, target),
+    });
+    throw error;
+  }
+}
+
+start().catch(() => {
   process.exitCode = 1;
 });
 

@@ -13,6 +13,13 @@ const enumFromEnv = (name, allowed, fallback) => {
   return allowed.includes(value) ? value : fallback;
 };
 
+const boolFromEnv = (name, fallback) => {
+  const value = String(process.env[name] || '').trim().toLowerCase();
+  if (['1', 'true', 'yes', 'on'].includes(value)) return true;
+  if (['0', 'false', 'no', 'off'].includes(value)) return false;
+  return fallback;
+};
+
 const chatModel = process.env.OPENAI_CHAT_MODEL || 'gpt-5.4-mini';
 const visionModel = process.env.OPENAI_VISION_MODEL || chatModel;
 
@@ -40,6 +47,7 @@ const config = {
   imageNeighborPages: intFromEnv('PDF_IMAGE_NEIGHBOR_PAGES', 1),
   maxAnswerImages: intFromEnv('MAX_ANSWER_IMAGES', 3),
   visualIndexVersion: intFromEnv('VISUAL_INDEX_VERSION', 2),
+  requestLogging: boolFromEnv('REQUEST_LOGGING', true),
 };
 
 function databaseConfig() {

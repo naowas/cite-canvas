@@ -337,7 +337,9 @@ async function checkHealth() {
     const ready = health.ok && health.openaiConfigured;
     elements.apiStatus.className = `status-dot ${ready ? 'ok' : 'error'}`;
     elements.statusTitle.textContent = ready ? 'All systems ready' : 'Setup needed';
-    elements.statusCopy.textContent = health.openaiConfigured ? 'Postgres + OpenAI connected' : 'Add OPENAI_API_KEY to .env';
+    elements.statusCopy.textContent = health.openaiConfigured
+      ? 'Postgres connected · OpenAI configured'
+      : 'Postgres connected · add OPENAI_API_KEY';
   } catch {
     elements.apiStatus.className = 'status-dot error';
     elements.statusTitle.textContent = 'Service unavailable';
