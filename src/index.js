@@ -27,6 +27,13 @@ const {
 
 const app = express();
 const DATA_ROOT = path.join(__dirname, '..', 'data');
+const startupState = {
+  status: 'starting',
+  phase: 'configuration',
+  startedAt: Date.now(),
+  error: null,
+};
+let httpServer;
 const upload = multer({
   dest: tmpdir(),
   limits: { fileSize: config.uploadLimitMb * 1024 * 1024, files: 1 },
@@ -65,16 +72,35 @@ app.use(express.static(path.join(__dirname, '..', 'public')));
 
 app.get('/api/health', async (req, res) => {
   const startedAt = Date.now();
+  const openaiStatus = process.env.OPENAI_API_KEY ? 'configured' : 'missing_key';
+  if (startupState.status !== 'ready') {
+    return res.status(503).json({
+      ok: false,
+      requestId: req.requestId,
+      status: startupState.status,
+      phase: startupState.phase,
+      services: {
+        database: startupState.status === 'degraded' ? 'unavailable' : 'initializing',
+        openai: openaiStatus,
+      },
+      uptimeMs: Date.now() - startupState.startedAt,
+      error: 'Application dependencies are not ready. Check the Plesk application logs using this request ID.',
+    });
+  }
+
   try {
     await pool.query('SELECT 1');
-    res.json({
+    return res.json({
       ok: true,
       requestId: req.requestId,
       openaiConfigured: Boolean(process.env.OPENAI_API_KEY),
+      status: startupState.status,
+      phase: startupState.phase,
       services: {
         database: 'connected',
-        openai: process.env.OPENAI_API_KEY ? 'configured' : 'missing_key',
+        openai: openaiStatus,
       },
+      uptimeMs: Date.now() - startupState.startedAt,
       durationMs: Date.now() - startedAt,
     });
   } catch (error) {
@@ -84,13 +110,26 @@ app.get('/api/health', async (req, res) => {
       database: target,
       error: sanitizeError(error, target),
     });
-    res.status(503).json({
+    return res.status(503).json({
       ok: false,
       requestId: req.requestId,
+      status: 'degraded',
+      phase: 'runtime_database_check',
       services: { database: 'unavailable' },
       error: 'Database unavailable. Check the Plesk application logs with this request ID.',
     });
   }
+});
+
+app.use('/api', (req, res, next) => {
+  if (startupState.status === 'ready') return next();
+  return res.status(503).json({
+    ok: false,
+    requestId: req.requestId,
+    status: startupState.status,
+    phase: startupState.phase,
+    error: 'Application dependencies are not ready. Check /api/health and the Plesk application logs.',
+  });
 });
 
 app.get('/api/documents', async (_req, res, next) => {
@@ -445,7 +484,6 @@ async function verifyDatabaseConnection() {
 }
 
 async function start() {
-  let phase = 'configuration';
   const target = databaseTarget();
   runtimeLog('info', 'startup.begin', 'Starting CiteCanvas.', {
     runtime: {
@@ -474,33 +512,54 @@ async function start() {
     runtimeLog('warning', 'openai.missing_key', 'OPENAI_API_KEY is not configured; ingestion and chat requests will fail.');
   }
 
+  startupState.phase = 'http_listener';
   try {
-    phase = 'storage';
-    await verifyStorage();
-    phase = 'database_connection';
-    await verifyDatabaseConnection();
-    phase = 'database_schema';
-    await initDb();
-    phase = 'application_log';
-    await logEvent('info', 'application.started', 'CiteCanvas application started.', {
-      chatModel: config.chatModel,
-      visionModel: config.visionModel,
-    });
-    phase = 'http_listener';
     await new Promise((resolve, reject) => {
-      const server = app.listen(config.port, '0.0.0.0', resolve);
-      server.once('error', reject);
+      httpServer = app.listen(config.port, '0.0.0.0', resolve);
+      httpServer.once('error', reject);
     });
-    runtimeLog('info', 'startup.ready', 'CiteCanvas is accepting HTTP requests.', {
+    runtimeLog('info', 'startup.listening', 'HTTP listener opened; dependency checks are starting.', {
       address: '0.0.0.0',
       port: config.port,
     });
   } catch (error) {
-    runtimeLog('error', 'startup.failed', 'CiteCanvas startup failed.', {
-      phase,
-      error: sanitizeError(error, target),
+    startupState.status = 'failed';
+    startupState.error = sanitizeError(error, target);
+    runtimeLog('error', 'startup.failed', 'CiteCanvas could not open its HTTP listener.', {
+      phase: startupState.phase,
+      error: startupState.error,
     });
     throw error;
+  }
+
+  try {
+    startupState.phase = 'storage';
+    await verifyStorage();
+    startupState.phase = 'database_connection';
+    await verifyDatabaseConnection();
+    startupState.phase = 'database_schema';
+    await initDb();
+    startupState.phase = 'application_log';
+    await logEvent('info', 'application.started', 'CiteCanvas application started.', {
+      chatModel: config.chatModel,
+      visionModel: config.visionModel,
+    });
+    startupState.status = 'ready';
+    startupState.phase = 'ready';
+    startupState.error = null;
+    runtimeLog('info', 'startup.ready', 'CiteCanvas and its dependencies are ready.', {
+      address: '0.0.0.0',
+      port: config.port,
+      durationMs: Date.now() - startupState.startedAt,
+    });
+  } catch (error) {
+    startupState.status = 'degraded';
+    startupState.error = sanitizeError(error, target);
+    runtimeLog('error', 'startup.degraded', 'HTTP remains available, but a required dependency failed.', {
+      phase: startupState.phase,
+      error: startupState.error,
+      hint: 'Use /api/health for fast status checks, correct the deployment configuration, then restart the Plesk Node.js application.',
+    });
   }
 }
 
@@ -508,4 +567,4 @@ start().catch(() => {
   process.exitCode = 1;
 });
 
-module.exports = { app };
+module.exports = { app, startupState };

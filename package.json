@@ -2,12 +2,12 @@
   "name": "citecanvas-rag",
   "version": "1.0.0",
   "description": "A multimodal, citation-grounded PDF knowledge assistant built with OpenAI and pgvector.",
-  "main": "src/index.js",
+  "main": "app.js",
   "scripts": {
     "build:css": "tailwindcss -i ./src/styles.css -o ./public/styles.css --minify",
     "watch:css": "tailwindcss -i ./src/styles.css -o ./public/styles.css --watch",
     "build": "npm run build:css",
-    "start": "node src/index.js",
+    "start": "node app.js",
     "dev": "npm run build:css && node --watch src/index.js",
     "test": "node --test"
   },

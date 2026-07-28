@@ -361,10 +361,13 @@ Expected health response:
   "ok": true,
   "requestId": "4bca9db3-...",
   "openaiConfigured": true,
+  "status": "ready",
+  "phase": "ready",
   "services": {
     "database": "connected",
     "openai": "configured"
   },
+  "uptimeMs": 1240,
   "durationMs": 3
 }
 ```
@@ -378,18 +381,31 @@ CiteCanvas writes secret-safe JSON lines to standard output and standard error, 
 | Event | Meaning |
 | --- | --- |
 | `startup.begin` | Effective runtime, port, models, and sanitized database target |
+| `startup.listening` | HTTP is available and dependency checks have begun |
 | `deployment.container_hostname` | A local Lerd hostname was copied into the Plesk configuration |
 | `storage.ready` | The persistent `data/` directory is readable and writable |
 | `database.connecting` / `database.connected` | PostgreSQL connection attempt and successful target |
 | `database.connection_failed` | DNS, port, firewall, credentials, TLS, or database connection problem |
 | `database.schema_failed` | pgvector, permission, table, or index initialization problem |
 | `openai.request_retry` / `openai.request_failed` | OpenAI authentication, quota, network, or provider problem |
-| `startup.failed` | Startup phase that prevented the web server from listening |
+| `startup.degraded` | HTTP remains available, but a required dependency failed |
+| `startup.failed` | The application could not open its HTTP listener |
 | `http.request_completed` | Request ID, route, status, and duration |
 
 Each failure includes an error code and, when recognized, an actionable `hint`. Passwords, API keys, authorization headers, cookies, and credentials embedded in database URLs are redacted.
 
 The example development value `DB_HOST=lerd-postgres-pgvector` only resolves inside the local Lerd container network. If that value was copied to Plesk, replace it with the PostgreSQL hostname or IP reachable from the Plesk server. Verify `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, and `DB_PASSWORD` at the same time. Then restart the Node.js application and request `/api/health`; use its `X-Request-ID` header to find the corresponding log line.
+
+For Plesk Node.js Toolkit, configure:
+
+- Application root: the repository root containing `app.js` and `package.json`.
+- Document root: `public`.
+- Application startup file: `app.js`.
+- Application mode: `production`.
+- Node.js version: 22.
+- Port: do not hardcode or override it in Plesk. CiteCanvas listens on the dynamic `process.env.PORT` supplied by Passenger.
+
+Run **NPM Install**, run the `build` script, and restart the application after changing code or environment variables. `/api/health` opens before database initialization; a dependency problem therefore returns a quick JSON `503` response instead of making the reverse proxy wait until it produces a `504`.
 
 Common connection codes:
 
