@@ -11,8 +11,19 @@ const pages = [
 
 test('auto image selection combines embedded, scan-like, and visual-cue pages', () => {
   assert.deepEqual(selectVisualPageNumbers(pages, [4], {
-    mode: 'auto', scannedTextThreshold: 20, maxPages: 100,
+    mode: 'auto', scannedTextThreshold: 20, maxPages: 100, neighborPages: 0,
   }), [2, 3, 4]);
+});
+
+test('auto image selection recognizes wiring terms and includes nearby context pages', () => {
+  const visualPages = [
+    { num: 1, text: 'Ordinary introduction with enough text to avoid scan detection.'.repeat(2) },
+    { num: 2, text: 'Motorcycle wiring connection logic and relay schematic.' },
+    { num: 3, text: 'Ordinary continuation with enough text to avoid scan detection.'.repeat(2) },
+  ];
+  assert.deepEqual(selectVisualPageNumbers(visualPages, [], {
+    mode: 'auto', scannedTextThreshold: 20, maxPages: 100, neighborPages: 1,
+  }), [1, 2, 3]);
 });
 
 test('image selection supports all, off, and unlimited modes', () => {

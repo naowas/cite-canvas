@@ -13,23 +13,33 @@ const enumFromEnv = (name, allowed, fallback) => {
   return allowed.includes(value) ? value : fallback;
 };
 
+const chatModel = process.env.OPENAI_CHAT_MODEL || 'gpt-5.4-mini';
+const visionModel = process.env.OPENAI_VISION_MODEL || chatModel;
+
 const config = {
   port: intFromEnv('PORT', 3000),
   uploadLimitMb: intFromEnv('MAX_UPLOAD_MB', 100),
   chunkSize: intFromEnv('CHUNK_SIZE', 1600),
   chunkOverlap: intFromEnv('CHUNK_OVERLAP', 240),
   retrievalLimit: intFromEnv('RETRIEVAL_LIMIT', 8),
+  retrievalCandidateMultiplier: intFromEnv('RETRIEVAL_CANDIDATE_MULTIPLIER', 5),
   minSimilarity: floatFromEnv('MIN_SIMILARITY', 0.25),
-  chatModel: process.env.OPENAI_CHAT_MODEL || 'gpt-5.4-mini',
+  chatModel,
+  visionModel,
   embeddingModel: process.env.OPENAI_EMBEDDING_MODEL || 'text-embedding-3-small',
   embeddingDimensions: 1536,
   pdfImageMode: enumFromEnv('PDF_IMAGE_MODE', ['off', 'auto', 'all'], 'auto'),
-  imageDetail: enumFromEnv('OPENAI_IMAGE_DETAIL', ['low', 'high', 'auto'], 'high'),
+  imageDetail: enumFromEnv('OPENAI_IMAGE_DETAIL', ['low', 'high', 'original', 'auto'], 'high'),
+  visionImageDetail: enumFromEnv(
+    'OPENAI_VISION_IMAGE_DETAIL', ['low', 'high', 'original', 'auto'], 'high',
+  ),
   imageRenderWidth: intFromEnv('PDF_IMAGE_WIDTH', 1400),
   imageThreshold: intFromEnv('PDF_IMAGE_THRESHOLD', 100),
   scannedTextThreshold: intFromEnv('PDF_SCANNED_TEXT_THRESHOLD', 80),
   maxImagePages: intFromEnv('PDF_MAX_IMAGE_PAGES', 100),
+  imageNeighborPages: intFromEnv('PDF_IMAGE_NEIGHBOR_PAGES', 1),
   maxAnswerImages: intFromEnv('MAX_ANSWER_IMAGES', 3),
+  visualIndexVersion: intFromEnv('VISUAL_INDEX_VERSION', 2),
 };
 
 function databaseConfig() {

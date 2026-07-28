@@ -1,8 +1,94 @@
+const { randomUUID } = require('node:crypto');
 const { pool } = require('./db');
 const { config } = require('./config');
 const { embedTexts, streamGroundedAnswer } = require('./openai');
-const { recordUsage } = require('./observability');
-const { imageDataUrl } = require('./images');
+const { logEvent, recordUsage } = require('./observability');
+const {
+  imageDataUrl, renderDocumentPage, savePageImage,
+} = require('./images');
+
+const VISUAL_INTENT = /\b(image|picture|photo|diagram|schematic|chart|graph|screenshot|screen|visual|wiring|wire|flowchart|layout|map|figure|fig\.?|display|look like|shown|see)\b|(?:ছবি|চিত্র|ডায়াগ্রাম|ডায়াগ্রাম|ওয়্যারিং|ওয়্যারিং|দেখাও)/iu;
+const VISUAL_FOLLOWUP = /^(?:please\s+)?(?:show|display|open|view|see)(?:\s+me)?(?:\s+(?:the|that|this|it|same|previous|above))?(?:\s+(?:image|picture|photo|diagram|chart|screenshot|visual|wiring(?:\s+diagram)?|figure))?\s*[?.!]*$/iu;
+const SHORT_FOLLOWUP = /^(?:yes|yeah|yep|sure|okay|ok|please|go ahead|do it|continue|more|explain more|tell me more|what about that|and that|same one)\s*[?.!]*$/iu;
+const REFERENTIAL_FOLLOWUP = /^(?:what|how|why|when|where|can you|could you|please)?\s*(?:about\s+)?(?:it|that|this|those|these|the same|the previous|the above)\b/iu;
+
+function isVisualIntent(question) {
+  return VISUAL_INTENT.test(String(question || ''));
+}
+
+function isVisualFollowup(question) {
+  return VISUAL_FOLLOWUP.test(String(question || '').trim());
+}
+
+function isContextDependentFollowup(question) {
+  const clean = String(question || '').trim();
+  return isVisualFollowup(clean)
+    || SHORT_FOLLOWUP.test(clean)
+    || (clean.length < 180 && REFERENTIAL_FOLLOWUP.test(clean));
+}
+
+function contextualizeQuestion(question, history = []) {
+  if (!isContextDependentFollowup(question)) return question;
+  const previousUser = [...history].reverse().find((message) => message.role === 'user');
+  const previousAssistant = [...history].reverse().find((message) => message.role === 'assistant');
+  const context = [
+    previousUser && `Previous user request: ${String(previousUser.content).slice(0, 1600)}`,
+    previousAssistant && `Previous answer: ${String(previousAssistant.content).slice(0, 2200)}`,
+  ].filter(Boolean);
+  return context.length
+    ? `Current follow-up: ${question}\n${context.join('\n')}`
+    : question;
+}
+
+function sourcePageKey(source) {
+  return `${source.document_id}:${source.page_number}`;
+}
+
+function numeric(value, fallback = 0) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function collapseSourcesByPage(rows, limit = config.retrievalLimit, visualIntent = false) {
+  const groups = new Map();
+  rows.forEach((row, order) => {
+    const key = sourcePageKey(row);
+    if (!groups.has(key)) groups.set(key, { rows: [], order });
+    groups.get(key).rows.push(row);
+  });
+
+  return [...groups.values()].map((group) => {
+    const ranked = [...group.rows].sort((left, right) => (
+      numeric(right.retrieval_score) - numeric(left.retrieval_score)
+      || numeric(right.similarity) - numeric(left.similarity)
+    ));
+    const best = ranked[0];
+    const bestText = ranked.find((row) => row.source_kind === 'text');
+    const bestVisual = ranked.find((row) => row.source_kind === 'visual');
+    const content = [bestText?.content, bestVisual?.content]
+      .filter((value, index, all) => value && all.indexOf(value) === index)
+      .join('\n\n');
+    const imageRow = ranked.find((row) => row.image_storage_path) || best;
+    const retrievalScore = Math.max(...ranked.map((row) => numeric(row.retrieval_score)));
+    const visualBoost = visualIntent && (bestVisual || imageRow.image_storage_path) ? 0.008 : 0;
+
+    return {
+      ...best,
+      content: content || best.content,
+      image_id: imageRow.image_id || null,
+      image_storage_path: imageRow.image_storage_path || null,
+      image_mime_type: imageRow.image_mime_type || null,
+      source_kind: bestVisual ? 'visual' : best.source_kind,
+      similarity: Math.max(...ranked.map((row) => numeric(row.similarity))),
+      retrieval_score: retrievalScore + visualBoost,
+      _order: group.order,
+    };
+  }).sort((left, right) => (
+    numeric(right.retrieval_score) - numeric(left.retrieval_score)
+    || numeric(right.similarity) - numeric(left.similarity)
+    || left._order - right._order
+  )).slice(0, limit).map(({ _order, ...source }) => source);
+}
 
 async function hydrateSourceImages(rows) {
   return Promise.all(rows.map(async (row) => {
@@ -10,42 +96,110 @@ async function hydrateSourceImages(rows) {
     if (row.image_storage_path) {
       image_data_url = await imageDataUrl(row.image_storage_path, row.image_mime_type).catch(() => null);
     }
-    return { ...row, image_data_url, similarity: Number(row.similarity) };
+    return {
+      ...row,
+      image_data_url,
+      similarity: numeric(row.similarity),
+      retrieval_score: numeric(row.retrieval_score),
+    };
   }));
 }
 
-function isVisualFollowup(question) {
-  return /\b(show|display|open|view|see|image|picture|diagram|photo|visual|wiring|connection)\b/i.test(question)
-    && question.length < 180;
+async function ensurePageImage(source) {
+  if (source.image_storage_path || !source.document_storage_path) return source;
+  try {
+    const screenshot = await renderDocumentPage(
+      source.document_storage_path, source.page_number, config.imageRenderWidth,
+    );
+    if (!screenshot) return source;
+
+    const imageId = randomUUID();
+    const storagePath = await savePageImage(
+      source.document_id, source.page_number, screenshot.data,
+    );
+    const { rows } = await pool.query(`
+      INSERT INTO rag_images
+        (id, document_id, page_number, storage_path, mime_type, width, height, description)
+      VALUES ($1, $2, $3, $4, 'image/png', $5, $6, NULL)
+      ON CONFLICT (document_id, page_number) DO UPDATE
+      SET storage_path = EXCLUDED.storage_path,
+          mime_type = EXCLUDED.mime_type,
+          width = EXCLUDED.width,
+          height = EXCLUDED.height
+      RETURNING id, storage_path, mime_type
+    `, [
+      imageId, source.document_id, source.page_number, storagePath,
+      Math.round(screenshot.width), Math.round(screenshot.height),
+    ]);
+    await pool.query(`
+      UPDATE rag_documents
+      SET image_count = (
+        SELECT COUNT(*) FROM rag_images WHERE document_id = $1
+      ), updated_at = NOW()
+      WHERE id = $1
+    `, [source.document_id]);
+    return {
+      ...source,
+      image_id: rows[0].id,
+      image_storage_path: rows[0].storage_path,
+      image_mime_type: rows[0].mime_type,
+    };
+  } catch (error) {
+    await logEvent(
+      'warning',
+      'retrieval.page_render_failed',
+      'A relevant PDF page could not be rendered on demand.',
+      {
+        documentId: source.document_id,
+        pageNumber: source.page_number,
+        error: String(error.message || error).slice(0, 500),
+      },
+    );
+    return source;
+  }
 }
 
-function contextualizeQuestion(question, history = []) {
-  if (!isVisualFollowup(question)) return question;
-  const previous = history.slice(-3).map((message) => `${message.role}: ${String(message.content).slice(0, 1200)}`);
-  return previous.length ? `${question}\n\nConversation context:\n${previous.join('\n')}` : question;
+async function ensureVisualSourceImages(sources) {
+  const hydrated = [];
+  let imageBudget = config.maxAnswerImages;
+  for (const source of sources) {
+    let current = source;
+    if (current.image_storage_path && imageBudget > 0) {
+      imageBudget -= 1;
+    } else if (!current.image_storage_path && imageBudget > 0) {
+      current = await ensurePageImage(current);
+      if (current.image_storage_path) imageBudget -= 1;
+    }
+    hydrated.push(current);
+  }
+  return hydrateSourceImages(hydrated);
 }
 
 async function previousVisualSources(history = [], limit = 3) {
   const previousAssistant = [...history].reverse().find((message) => (
-    message.role === 'assistant' && Array.isArray(message.sources) && message.sources.some((source) => source.imageUrl)
+    message.role === 'assistant' && Array.isArray(message.sources)
+    && message.sources.some((source) => source.imageUrl)
   ));
   if (!previousAssistant) return [];
   const imageIds = [...new Set(previousAssistant.sources
-    .map((source) => source.imageId || String(source.imageUrl || '').match(/\/api\/images\/([a-f0-9-]+)/i)?.[1])
+    .map((source) => source.imageId
+      || String(source.imageUrl || '').match(/\/api\/images\/([a-f0-9-]+)/i)?.[1])
     .filter(Boolean))].slice(0, limit);
   if (!imageIds.length) return [];
 
   const { rows } = await pool.query(`
     SELECT c.id, c.content, c.page_number, d.id AS document_id,
-           d.original_name AS document_name,
+           d.original_name AS document_name, d.storage_path AS document_storage_path,
            i.id AS image_id, i.storage_path AS image_storage_path,
            i.mime_type AS image_mime_type, 'visual' AS source_kind,
-           1::float AS similarity
+           1::float AS similarity, 1::float AS retrieval_score
     FROM rag_images i
     JOIN rag_documents d ON d.id = i.document_id
     JOIN LATERAL (
       SELECT id, content, page_number FROM rag_chunks
-      WHERE image_id = i.id ORDER BY id LIMIT 1
+      WHERE document_id = i.document_id AND page_number = i.page_number
+      ORDER BY (image_id = i.id) DESC NULLS LAST, id
+      LIMIT 1
     ) c ON TRUE
     WHERE i.id = ANY($1::uuid[]) AND d.status = 'ready'
     ORDER BY ARRAY_POSITION($1::uuid[], i.id)
@@ -59,7 +213,8 @@ async function retrieveSources(question, conversationId = null, history = []) {
   `);
   if (!ready.rows[0].has_ready_documents) return [];
 
-  const embeddingResult = await embedTexts([contextualizeQuestion(question, history)]);
+  const retrievalQuestion = contextualizeQuestion(question, history);
+  const embeddingResult = await embedTexts([retrievalQuestion]);
   const [embedding] = embeddingResult.embeddings;
   await recordUsage({
     kind: 'embedding',
@@ -68,34 +223,106 @@ async function retrieveSources(question, conversationId = null, history = []) {
     conversationId,
     durationMs: embeddingResult.durationMs,
   });
+
   const vector = `[${embedding.join(',')}]`;
+  const candidateLimit = Math.max(
+    config.retrievalLimit,
+    config.retrievalLimit * config.retrievalCandidateMultiplier,
+  );
+  const visualIntent = isVisualIntent(question);
   const { rows } = await pool.query(`
+    WITH semantic AS (
+      SELECT c.id,
+             1 - (c.embedding <=> $1::vector) AS similarity,
+             ROW_NUMBER() OVER (ORDER BY c.embedding <=> $1::vector) AS semantic_rank
+      FROM rag_chunks c
+      JOIN rag_documents d ON d.id = c.document_id
+      WHERE d.status = 'ready'
+      ORDER BY c.embedding <=> $1::vector
+      LIMIT $3
+    ),
+    lexical AS (
+      SELECT c.id,
+             ts_rank_cd(c.search_vector, plainto_tsquery('simple', $4)) AS lexical_score,
+             ROW_NUMBER() OVER (
+               ORDER BY ts_rank_cd(c.search_vector, plainto_tsquery('simple', $4)) DESC
+             ) AS lexical_rank
+      FROM rag_chunks c
+      JOIN rag_documents d ON d.id = c.document_id
+      WHERE d.status = 'ready'
+        AND c.search_vector @@ plainto_tsquery('simple', $4)
+      ORDER BY lexical_score DESC
+      LIMIT $3
+    ),
+    candidate_ids AS (
+      SELECT id FROM semantic
+      UNION
+      SELECT id FROM lexical
+    )
     SELECT c.id, c.content, c.page_number, d.id AS document_id,
-           d.original_name AS document_name,
+           d.original_name AS document_name, d.storage_path AS document_storage_path,
            i.id AS image_id, i.storage_path AS image_storage_path,
            i.mime_type AS image_mime_type,
            CASE WHEN c.image_id IS NULL THEN 'text' ELSE 'visual' END AS source_kind,
-           1 - (c.embedding <=> $1::vector) AS similarity
-    FROM rag_chunks c
+           COALESCE(s.similarity, 0) AS similarity,
+           COALESCE(l.lexical_score, 0) AS lexical_score,
+           COALESCE(1.0 / (60 + s.semantic_rank), 0)
+             + COALESCE(1.0 / (60 + l.lexical_rank), 0)
+             + CASE WHEN $5::boolean AND i.id IS NOT NULL THEN 0.004 ELSE 0 END
+             AS retrieval_score
+    FROM candidate_ids candidate
+    JOIN rag_chunks c ON c.id = candidate.id
     JOIN rag_documents d ON d.id = c.document_id
-    LEFT JOIN rag_images i ON i.document_id = c.document_id AND i.page_number = c.page_number
-    WHERE d.status = 'ready'
-      AND 1 - (c.embedding <=> $1::vector) >= $2
-    ORDER BY c.embedding <=> $1::vector
+    LEFT JOIN semantic s ON s.id = c.id
+    LEFT JOIN lexical l ON l.id = c.id
+    LEFT JOIN rag_images i
+      ON i.document_id = c.document_id AND i.page_number = c.page_number
+    WHERE COALESCE(s.similarity, 0) >= $2 OR l.id IS NOT NULL
+    ORDER BY retrieval_score DESC, similarity DESC
     LIMIT $3
-  `, [vector, config.minSimilarity, config.retrievalLimit]);
+  `, [vector, config.minSimilarity, candidateLimit, retrievalQuestion, visualIntent]);
 
-  return hydrateSourceImages(rows);
+  let sources = collapseSourcesByPage(rows, config.retrievalLimit, visualIntent);
+  sources = visualIntent
+    ? await ensureVisualSourceImages(sources)
+    : await hydrateSourceImages(sources);
+  await logEvent('info', 'retrieval.completed', 'Hybrid document retrieval completed.', {
+    conversationId,
+    visualIntent,
+    candidateCount: rows.length,
+    sourceCount: sources.length,
+    pages: sources.map((source) => `${source.document_name}:${source.page_number}`),
+  });
+  return sources;
 }
 
 async function prepareAnswer(question, history, conversationId = null) {
+  const visualIntent = isVisualIntent(question);
   const retrieved = await retrieveSources(question, conversationId, history);
-  const pinned = isVisualFollowup(question) ? await previousVisualSources(history, config.maxAnswerImages) : [];
-  const sources = [...pinned, ...retrieved]
-    .filter((source, index, all) => all.findIndex((item) => item.id === source.id) === index)
+  const pinned = isVisualFollowup(question)
+    ? await previousVisualSources(history, config.maxAnswerImages)
+    : [];
+  let sources = [...pinned, ...retrieved]
+    .filter((source, index, all) => (
+      all.findIndex((item) => sourcePageKey(item) === sourcePageKey(source)) === index
+    ))
     .slice(0, config.retrievalLimit);
+  if (visualIntent) sources = await ensureVisualSourceImages(sources);
   if (sources.length === 0) return { sources, stream: null };
-  return { sources, stream: await streamGroundedAnswer({ question, history, sources }) };
+  return {
+    sources,
+    stream: await streamGroundedAnswer({
+      question, history, sources, visualIntent,
+    }),
+  };
 }
 
-module.exports = { contextualizeQuestion, isVisualFollowup, retrieveSources, prepareAnswer };
+module.exports = {
+  collapseSourcesByPage,
+  contextualizeQuestion,
+  isContextDependentFollowup,
+  isVisualFollowup,
+  isVisualIntent,
+  prepareAnswer,
+  retrieveSources,
+};

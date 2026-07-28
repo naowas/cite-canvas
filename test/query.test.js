@@ -1,6 +1,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { contextualizeQuestion, isVisualFollowup } = require('../src/query');
+const {
+  collapseSourcesByPage,
+  contextualizeQuestion,
+  isContextDependentFollowup,
+  isVisualFollowup,
+  isVisualIntent,
+} = require('../src/query');
 
 test('visual follow-ups are detected and contextualized with recent conversation', () => {
   assert.equal(isVisualFollowup('show image'), true);
@@ -11,4 +17,49 @@ test('visual follow-ups are detected and contextualized with recent conversation
   ]);
   assert.match(query, /GPS tracker/);
   assert.match(query, /yellow is ACC/);
+});
+
+test('standalone visual questions do not inherit an unrelated conversation topic', () => {
+  assert.equal(isVisualIntent('give me the car wiring diagram'), true);
+  assert.equal(isContextDependentFollowup('give me the car wiring diagram'), false);
+  assert.equal(contextualizeQuestion('linkedin', [
+    { role: 'assistant', content: 'An unrelated troubleshooting flowchart.' },
+  ]), 'linkedin');
+});
+
+test('short confirmation follow-ups keep the preceding request', () => {
+  const query = contextualizeQuestion('sure', [
+    { role: 'user', content: 'Show the device procurement process.' },
+    { role: 'assistant', content: 'I can turn it into a flowchart.' },
+  ]);
+  assert.match(query, /device procurement process/i);
+  assert.match(query, /Current follow-up: sure/);
+});
+
+test('retrieved text and visual chunks from the same PDF page collapse into one source', () => {
+  const common = {
+    document_id: 'doc-1',
+    document_name: 'Manual.pdf',
+    page_number: 12,
+    similarity: 0.7,
+    retrieval_score: 0.03,
+    image_id: 'image-1',
+    image_storage_path: '/tmp/page.png',
+    image_mime_type: 'image/png',
+  };
+  const collapsed = collapseSourcesByPage([
+    { ...common, id: 1, source_kind: 'text', content: 'Red wire goes to battery positive.' },
+    {
+      ...common,
+      id: 2,
+      source_kind: 'visual',
+      content: 'The wiring diagram shows the red wire connected to a 2A fuse.',
+      retrieval_score: 0.029,
+    },
+  ], 8, true);
+
+  assert.equal(collapsed.length, 1);
+  assert.equal(collapsed[0].source_kind, 'visual');
+  assert.match(collapsed[0].content, /battery positive/);
+  assert.match(collapsed[0].content, /2A fuse/);
 });

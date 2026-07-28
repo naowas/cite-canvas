@@ -25,6 +25,8 @@ async function initDb() {
       status TEXT NOT NULL DEFAULT 'queued'
         CHECK (status IN ('queued', 'processing', 'ready', 'failed')),
       error TEXT,
+      storage_path TEXT,
+      index_version INTEGER NOT NULL DEFAULT 1,
       embedding_model TEXT NOT NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -33,6 +35,8 @@ async function initDb() {
 
   await pool.query(`ALTER TABLE rag_documents ADD COLUMN IF NOT EXISTS image_count INTEGER NOT NULL DEFAULT 0`);
   await pool.query(`ALTER TABLE rag_documents ADD COLUMN IF NOT EXISTS visual_indexed BOOLEAN NOT NULL DEFAULT FALSE`);
+  await pool.query(`ALTER TABLE rag_documents ADD COLUMN IF NOT EXISTS storage_path TEXT`);
+  await pool.query(`ALTER TABLE rag_documents ADD COLUMN IF NOT EXISTS index_version INTEGER NOT NULL DEFAULT 1`);
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS rag_images (
@@ -58,12 +62,17 @@ async function initDb() {
       content TEXT NOT NULL,
       embedding VECTOR(1536) NOT NULL,
       image_id UUID REFERENCES rag_images(id) ON DELETE CASCADE,
+      search_vector TSVECTOR GENERATED ALWAYS AS (to_tsvector('simple', content)) STORED,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       UNIQUE (document_id, chunk_index)
     )
   `);
 
   await pool.query(`ALTER TABLE rag_chunks ADD COLUMN IF NOT EXISTS image_id UUID REFERENCES rag_images(id) ON DELETE CASCADE`);
+  await pool.query(`
+    ALTER TABLE rag_chunks ADD COLUMN IF NOT EXISTS search_vector TSVECTOR
+    GENERATED ALWAYS AS (to_tsvector('simple', content)) STORED
+  `);
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS rag_conversations (
@@ -133,6 +142,10 @@ async function initDb() {
     CREATE INDEX IF NOT EXISTS rag_chunks_document_id_idx
     ON rag_chunks (document_id)
   `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS rag_chunks_search_vector_gin
+    ON rag_chunks USING gin (search_vector)
+  `);
   await pool.query(`CREATE INDEX IF NOT EXISTS rag_images_document_id_idx ON rag_images (document_id, page_number)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS rag_messages_conversation_idx ON rag_messages (conversation_id, created_at)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS rag_usage_created_idx ON rag_usage_events (created_at DESC)`);
@@ -150,7 +163,7 @@ async function initDb() {
 async function getDocuments() {
   const { rows } = await pool.query(`
     SELECT id, original_name, file_size, page_count, chunk_count, image_count, visual_indexed,
-           processed_chunks, status, error, created_at, updated_at
+           processed_chunks, status, error, index_version, created_at, updated_at
     FROM rag_documents
     ORDER BY created_at DESC
   `);

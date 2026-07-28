@@ -15,7 +15,9 @@ const {
   addMessage, deleteConversation,
 } = require('./conversations');
 const { recordUsage, logEvent, getUsageSummary } = require('./observability');
-const { removeDocumentImages } = require('./images');
+const {
+  removeDocumentFile, removeDocumentImages, saveDocumentFile,
+} = require('./images');
 
 const app = express();
 const upload = multer({
@@ -123,13 +125,18 @@ app.get('/api/logs', async (req, res, next) => {
 
 app.post('/api/documents', upload.single('file'), async (req, res, next) => {
   if (!req.file) return res.status(400).json({ error: 'Choose a PDF to upload.' });
+  let savedDocumentId = null;
   try {
     const hash = createHash('sha256').update(await readFile(req.file.path)).digest('hex');
     const duplicate = await pool.query('SELECT * FROM rag_documents WHERE file_hash = $1', [hash]);
     if (duplicate.rows[0]) {
       const existing = duplicate.rows[0];
       const needsVisualUpgrade = config.pdfImageMode !== 'off' && !existing.visual_indexed;
-      if (existing.status === 'failed' || needsVisualUpgrade) {
+      const needsIndexUpgrade = Number(existing.index_version || 1) < config.visualIndexVersion;
+      if (existing.status === 'failed' || needsVisualUpgrade || needsIndexUpgrade) {
+        const storagePath = await saveDocumentFile(existing.id, req.file.path);
+        savedDocumentId = existing.id;
+        await unlink(req.file.path).catch(() => {});
         await pool.query('DELETE FROM rag_chunks WHERE document_id = $1', [existing.id]);
         await pool.query('DELETE FROM rag_images WHERE document_id = $1', [existing.id]);
         await removeDocumentImages(existing.id).catch(() => {});
@@ -137,12 +144,18 @@ app.post('/api/documents', upload.single('file'), async (req, res, next) => {
           UPDATE rag_documents
           SET original_name = $2, file_size = $3, status = 'queued', error = NULL,
               page_count = 0, chunk_count = 0, image_count = 0, processed_chunks = 0,
-              embedding_model = $4, visual_indexed = FALSE, updated_at = NOW()
+              embedding_model = $4, visual_indexed = FALSE, storage_path = $5,
+              updated_at = NOW()
           WHERE id = $1 RETURNING *
-        `, [existing.id, path.basename(req.file.originalname), req.file.size, config.embeddingModel]);
-        enqueueIngestion(existing.id, req.file.path);
-        await logEvent('info', 'document.reindexed', 'Existing PDF queued for visual reindexing.', {
-          documentId: existing.id, visualUpgrade: needsVisualUpgrade,
+        `, [
+          existing.id, path.basename(req.file.originalname), req.file.size,
+          config.embeddingModel, storagePath,
+        ]);
+        enqueueIngestion(existing.id, storagePath);
+        await logEvent('info', 'document.reindexed', 'Existing PDF queued for improved indexing.', {
+          documentId: existing.id,
+          visualUpgrade: needsVisualUpgrade,
+          indexUpgrade: needsIndexUpgrade,
         });
         return res.status(202).json({ document: rows[0], reindexed: true });
       }
@@ -152,20 +165,69 @@ app.post('/api/documents', upload.single('file'), async (req, res, next) => {
     }
 
     const id = randomUUID();
+    const storagePath = await saveDocumentFile(id, req.file.path);
+    savedDocumentId = id;
+    await unlink(req.file.path).catch(() => {});
     const { rows } = await pool.query(`
       INSERT INTO rag_documents
-        (id, original_name, file_hash, file_size, status, embedding_model)
-      VALUES ($1, $2, $3, $4, 'queued', $5)
+        (id, original_name, file_hash, file_size, status, embedding_model, storage_path)
+      VALUES ($1, $2, $3, $4, 'queued', $5, $6)
       RETURNING *
-    `, [id, path.basename(req.file.originalname), hash, req.file.size, config.embeddingModel]);
+    `, [
+      id, path.basename(req.file.originalname), hash, req.file.size,
+      config.embeddingModel, storagePath,
+    ]);
 
-    enqueueIngestion(id, req.file.path);
+    enqueueIngestion(id, storagePath);
     await logEvent('info', 'document.uploaded', 'PDF uploaded and queued for indexing.', {
       documentId: id, fileSize: req.file.size,
     });
     return res.status(202).json({ document: rows[0] });
   } catch (error) {
     await unlink(req.file.path).catch(() => {});
+    if (savedDocumentId) {
+      const exists = await pool.query(
+        'SELECT EXISTS (SELECT 1 FROM rag_documents WHERE id = $1) AS exists',
+        [savedDocumentId],
+      ).catch(() => ({ rows: [{ exists: true }] }));
+      if (!exists.rows[0].exists) await removeDocumentFile(savedDocumentId).catch(() => {});
+    }
+    return next(error);
+  }
+});
+
+app.post('/api/documents/:id/reindex', async (req, res, next) => {
+  try {
+    const { rows } = await pool.query(`
+      SELECT * FROM rag_documents WHERE id = $1
+    `, [req.params.id]);
+    const document = rows[0];
+    if (!document) return res.status(404).json({ error: 'Document not found.' });
+    if (!document.storage_path) {
+      return res.status(409).json({
+        error: 'The original PDF was uploaded before source retention was enabled. Upload the same PDF again to rebuild its index.',
+      });
+    }
+    if (document.status === 'processing' || document.status === 'queued') {
+      return res.status(409).json({ error: 'Document indexing is already in progress.' });
+    }
+
+    await pool.query('DELETE FROM rag_chunks WHERE document_id = $1', [document.id]);
+    await pool.query('DELETE FROM rag_images WHERE document_id = $1', [document.id]);
+    await removeDocumentImages(document.id).catch(() => {});
+    const updated = await pool.query(`
+      UPDATE rag_documents
+      SET status = 'queued', error = NULL, page_count = 0, chunk_count = 0,
+          image_count = 0, processed_chunks = 0, visual_indexed = FALSE,
+          updated_at = NOW()
+      WHERE id = $1 RETURNING *
+    `, [document.id]);
+    enqueueIngestion(document.id, document.storage_path);
+    await logEvent('info', 'document.reindexed', 'Document queued for manual reindexing.', {
+      documentId: document.id,
+    });
+    return res.status(202).json({ document: updated.rows[0], reindexed: true });
+  } catch (error) {
     return next(error);
   }
 });
@@ -176,6 +238,11 @@ app.delete('/api/documents/:id', async (req, res, next) => {
     if (!rowCount) return res.status(404).json({ error: 'Document not found.' });
     await removeDocumentImages(req.params.id).catch(async (error) => {
       await logEvent('warning', 'document.image_cleanup_failed', 'Document deleted but its image directory could not be removed.', {
+        documentId: req.params.id, error: String(error.message || error).slice(0, 500),
+      });
+    });
+    await removeDocumentFile(req.params.id).catch(async (error) => {
+      await logEvent('warning', 'document.file_cleanup_failed', 'Document deleted but its source PDF could not be removed.', {
         documentId: req.params.id, error: String(error.message || error).slice(0, 500),
       });
     });

@@ -1,4 +1,4 @@
-const { readFile, unlink } = require('node:fs/promises');
+const { readFile } = require('node:fs/promises');
 const { randomUUID } = require('node:crypto');
 const { PDFParse } = require('pdf-parse');
 const { pool } = require('./db');
@@ -145,6 +145,7 @@ async function ingestDocument(documentId, filePath) {
       mode: config.pdfImageMode,
       scannedTextThreshold: config.scannedTextThreshold,
       maxPages: config.maxImagePages,
+      neighborPages: config.imageNeighborPages,
     });
 
     await pool.query(`
@@ -168,9 +169,10 @@ async function ingestDocument(documentId, filePath) {
 
     await pool.query(`
       UPDATE rag_documents
-      SET status = 'ready', processed_chunks = chunk_count, visual_indexed = $2, updated_at = NOW()
+      SET status = 'ready', processed_chunks = chunk_count, visual_indexed = $2,
+          index_version = $3, updated_at = NOW()
       WHERE id = $1
-    `, [documentId, config.pdfImageMode !== 'off']);
+    `, [documentId, config.pdfImageMode !== 'off', config.visualIndexVersion]);
     await logEvent('info', 'ingestion.completed', 'Document indexing completed.', {
       documentId, pages: result.total,
       chunks: textChunks.length + visualChunks.length,
@@ -192,7 +194,6 @@ async function ingestDocument(documentId, filePath) {
     console.error(`Ingestion failed for ${documentId}:`, error);
   } finally {
     await parser?.destroy().catch(() => {});
-    await unlink(filePath).catch(() => {});
   }
 }
 

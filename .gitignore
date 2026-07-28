@@ -4,6 +4,7 @@ node_modules/
 npm-debug.log*
 uploads/
 data/rag-images/
+data/rag-documents/
 
 # Local Lerd environment
 .lerd.yaml

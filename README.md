@@ -57,10 +57,12 @@ Chunk metadata retains `document_id`, `page_number`, and a stable document-wide 
 Text extraction alone cannot represent diagrams, screenshots, charts, or scanned pages. CiteCanvas builds a parallel visual index:
 
 - `off` disables visual processing.
-- `auto` selects pages containing embedded images, scan-like pages with little extracted text, and pages containing terms such as “figure,” “diagram,” “chart,” or “screenshot.”
+- `auto` scores embedded-image pages, scan-like pages, multilingual visual cues such as diagrams, wiring, screenshots, charts, and nearby context pages.
 - `all` analyzes every page up to the configured limit.
 
-Selected pages are rendered to PNG at `PDF_IMAGE_WIDTH`. The chat model receives the rendered page and its extracted text, then produces a retrieval-oriented description containing visible labels, relationships, tables, chart details, and OCR text. That description is normalized, embedded, and stored as another `rag_chunks` record linked to `rag_images`.
+Selected pages are rendered to PNG at `PDF_IMAGE_WIDTH`. The dedicated vision model receives the rendered page and its extracted text, then produces a sectioned retrieval record containing exact visible labels, relationships, connections, UI controls, table/chart details, OCR text, likely query terms, and explicit uncertainties. That description is normalized, embedded, and stored as another `rag_chunks` record linked to `rag_images`.
+
+The original PDF is retained in `data/rag-documents/`. When a visual question retrieves a relevant text page that was not visually indexed during ingestion, CiteCanvas renders that page on demand and supplies it directly to the answer model. This provides full-page visual coverage without paying to analyze every page up front.
 
 The index therefore uses one shared vector space:
 
@@ -87,25 +89,25 @@ At query time, cosine similarity is calculated as:
 similarity = 1 - cosine_distance(chunk_embedding, question_embedding)
 ```
 
-In pgvector SQL, this is `1 - (embedding <=> query_vector)`. Results below `MIN_SIMILARITY` are discarded, and the best `RETRIEVAL_LIMIT` chunks are returned in distance order.
+In pgvector SQL, this is `1 - (embedding <=> query_vector)`. PostgreSQL full-text search runs in parallel over a generated `TSVECTOR` column. Reciprocal-rank fusion combines semantic and exact-term candidates, so model names, SMS commands, labels, and uncommon words are not dependent on embedding similarity alone.
 
 ### 4. Contextual retrieval
 
-Normal questions are embedded directly. Short visual follow-ups—such as “show the image” or “open that wiring diagram”—are expanded with recent conversation text before embedding. The previous assistant response’s visual sources are also pinned ahead of newly retrieved results. This prevents an underspecified follow-up from drifting to unrelated pages.
+Normal questions are embedded directly. Only genuinely referential follow-ups—such as “show the image,” “sure,” or “explain that”—are expanded with the preceding request and answer. Standalone short topics remain standalone, preventing an unrelated earlier answer from taking over the new question. The previous assistant response’s visual sources are pinned for explicit visual follow-ups.
 
 Retrieved rows are hydrated with:
 
 - Document name and page number
 - Text or vision-generated content
-- Cosine similarity
+- Cosine similarity and hybrid retrieval score
 - Visual-source type
 - The original rendered page image when available
 
-The current retriever is dense-vector-only. It does not yet combine BM25 keyword search, metadata filtering, cross-encoder reranking, or reciprocal-rank fusion.
+Text and visual chunks from the same PDF page are collapsed into one page-level source before generation. This keeps duplicate text/vision records from consuming the answer context and citation list.
 
 ### 5. Grounded generation
 
-The answer prompt contains numbered excerpts in retrieval order. Up to `MAX_ANSWER_IMAGES` unique page images are appended as multimodal inputs and explicitly associated with their source number. The model is instructed to:
+The answer prompt contains numbered page sources in retrieval order. Up to `MAX_ANSWER_IMAGES` unique page images are appended for visual questions and explicitly associated with their source number. A dedicated `OPENAI_VISION_MODEL` can handle image-heavy answers while normal text questions stay on the lower-cost chat model. The model is instructed to:
 
 - Answer only from supplied evidence
 - Cite factual claims using `[1]`, `[2]`, and similar source numbers
@@ -274,11 +276,13 @@ Open **Activity** to review request counts, input/output tokens, cached tokens, 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `OPENAI_API_KEY` | — | Required OpenAI API credential |
-| `OPENAI_CHAT_MODEL` | `gpt-5.4-mini` | Chat and PDF-page vision model |
+| `OPENAI_CHAT_MODEL` | `gpt-5.4-mini` | Default model for text-grounded answers |
+| `OPENAI_VISION_MODEL` | same as chat model | Model for page analysis and visual answers; `gpt-5.4` is recommended for dense documents |
 | `OPENAI_EMBEDDING_MODEL` | `text-embedding-3-small` | 1,536-dimension embedding model |
 | `CHUNK_SIZE` | `1600` | Approximate characters per text chunk |
 | `CHUNK_OVERLAP` | `240` | Characters retained between adjacent chunks |
 | `RETRIEVAL_LIMIT` | `8` | Maximum sources supplied per answer |
+| `RETRIEVAL_CANDIDATE_MULTIPLIER` | `5` | Candidate pool multiplier before page fusion |
 | `MIN_SIMILARITY` | `0.25` | Minimum cosine-similarity threshold |
 | `MAX_ANSWER_IMAGES` | `3` | Maximum retrieved page images sent per answer |
 
@@ -292,7 +296,10 @@ Open **Activity** to review request counts, input/output tokens, cached tokens, 
 | `PDF_IMAGE_THRESHOLD` | `100` | Ignore smaller embedded images during discovery |
 | `PDF_SCANNED_TEXT_THRESHOLD` | `80` | Treat pages below this text length as scan-like |
 | `PDF_MAX_IMAGE_PAGES` | `100` | Maximum visual pages per PDF; `0` means unlimited |
-| `OPENAI_IMAGE_DETAIL` | `high` | `low`, `high`, or `auto` vision detail |
+| `PDF_IMAGE_NEIGHBOR_PAGES` | `1` | Include nearby pages around strong visual candidates |
+| `OPENAI_IMAGE_DETAIL` | `high` | Image detail for the chat model |
+| `OPENAI_VISION_IMAGE_DETAIL` | `high` | Image detail for the vision model; `original` is supported by full GPT-5.4+ models |
+| `VISUAL_INDEX_VERSION` | `2` | Re-upload trigger for rebuilding an older index |
 
 Use `PDF_IMAGE_MODE=auto` for normal operation. Use `all` with `PDF_MAX_IMAGE_PAGES=0` when every PDF page must receive vision analysis and the additional cost is acceptable.
 
@@ -302,11 +309,11 @@ Changing to an embedding model with a different vector dimension requires a data
 
 - PostgreSQL stores documents, chunks, embeddings, image metadata, conversations, usage, and logs.
 - Rendered PDF pages are stored in `data/rag-images/`.
-- Temporary uploaded PDFs are deleted after ingestion.
-- Deleting a document removes its database records and rendered image directory.
-- `.env` and rendered images are excluded from Git.
+- Original PDFs are retained in `data/rag-documents/` for reindexing and on-demand page rendering.
+- Deleting a document removes its database records, rendered images, and retained source PDF.
+- `.env`, retained PDFs, and rendered images are excluded from Git.
 
-For production, place `data/rag-images/` on persistent storage and protect the application with authentication before exposing it publicly.
+For production, place the complete `data/` directory on persistent storage and protect the application with authentication before exposing it publicly.
 
 ## Database model
 
@@ -329,6 +336,7 @@ Tune retrieval with a representative question set rather than changing values fr
 - Increase `CHUNK_SIZE` when answers require more surrounding context; decrease it when pages contain many unrelated topics.
 - Increase `CHUNK_OVERLAP` when important statements frequently cross chunk boundaries. Excessive overlap creates near-duplicate results and additional embedding cost.
 - Increase `RETRIEVAL_LIMIT` when answers require evidence from several pages. Larger contexts increase answer latency and can introduce distracting sources.
+- Increase `RETRIEVAL_CANDIDATE_MULTIPLIER` when page fusion removes too many near-duplicate candidates before the final source limit.
 - Raise `MIN_SIMILARITY` to improve precision and refusal behavior; lower it to improve recall for vocabulary-mismatched questions.
 - Use `PDF_IMAGE_MODE=all` for visually dense manuals after measuring the additional vision cost.
 - Increase `MAX_ANSWER_IMAGES` only when questions genuinely require comparing several pages.
