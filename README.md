@@ -18,7 +18,10 @@ The name reflects the product’s purpose: **Cite** for grounded, traceable evid
 - Display cited page images inline with an expandable document viewer.
 - Preserve conversation history, citations, usage metrics, and application events.
 - Detect exact duplicate PDFs and support visual upgrades of older text-only indexes.
-- Provide responsive source management, chat history, and observability views.
+- Require database-backed authentication for every knowledge-base and chat API.
+- Keep each user’s conversation history private while sharing the indexed knowledge base.
+- Restrict document ingestion, deletion, user management, usage, and logs to administrators.
+- Provide responsive source management, chat history, user management, and observability views.
 
 ## How it works
 
@@ -101,9 +104,11 @@ Retrieved rows are hydrated with:
 - Text or vision-generated content
 - Cosine similarity and hybrid retrieval score
 - Visual-source type
-- The original rendered page image when available
+- The original rendered page image when the question has explicit visual intent
 
 Text and visual chunks from the same PDF page are collapsed into one page-level source before generation. This keeps duplicate text/vision records from consuming the answer context and citation list.
+
+Ordinary text questions prefer text evidence and omit page-image metadata from the response. Images and vision descriptions are promoted only for explicit visual requests such as “show the diagram,” questions about screenshots or charts, and referential visual follow-ups. This prevents unrelated images from appearing beneath every answer.
 
 ### 5. Grounded generation
 
@@ -137,6 +142,7 @@ Production deployments should maintain an evaluation set containing real questio
 - `pdf-parse` for PDF text, image discovery, and page rendering
 - Tailwind CSS 4 with a local CLI build
 - Server-sent events for streamed chat responses
+- PostgreSQL-backed sessions and salted scrypt password hashes
 
 ## Requirements
 
@@ -147,6 +153,7 @@ Before installing CiteCanvas, have the following available:
 - PostgreSQL with pgvector installed
 - An OpenAI API key
 - A vision-capable chat model and a 1,536-dimension embedding model
+- An email address and a unique password of at least 12 characters for the first administrator
 
 ## Standard installation
 
@@ -164,7 +171,7 @@ npm install
 cp .env.example .env
 ```
 
-Set at least the OpenAI key and PostgreSQL connection:
+Set the OpenAI key, PostgreSQL connection, and first administrator:
 
 ```dotenv
 OPENAI_API_KEY=your_openai_api_key
@@ -174,9 +181,15 @@ DB_PORT=5432
 DB_DATABASE=citecanvas
 DB_USERNAME=postgres
 DB_PASSWORD=your_password
+
+ADMIN_EMAIL=admin@example.com
+ADMIN_PASSWORD=replace-with-a-unique-password-of-at-least-12-characters
+AUTH_SESSION_DAYS=7
 ```
 
 The configured PostgreSQL user must be able to create or access the `vector` extension. CiteCanvas creates its tables, indexes, and extension during application startup.
+
+`ADMIN_EMAIL` and `ADMIN_PASSWORD` are required only when the database does not yet contain an administrator. After the first successful login, remove `ADMIN_PASSWORD` from `.env` and restart CiteCanvas. Create later users from the administrator’s **Activity** panel.
 
 Alternatively, provide one connection string:
 
@@ -226,7 +239,17 @@ Available scripts:
 
 ## Usage guide
 
+### Sign in and manage access
+
+Open CiteCanvas and sign in with an account created by an administrator. There is no public registration page.
+
+- Users can chat with the shared knowledge base, inspect cited evidence, and manage only their own conversations.
+- Administrators can also manage PDFs, inspect activity, and create, enable, disable, or reset passwords for user accounts.
+- The first administrator is created from `ADMIN_EMAIL` and `ADMIN_PASSWORD` during initial startup.
+
 ### Add knowledge
+
+Document management is available only to administrators.
 
 1. Open the **Sources** tab.
 2. Drop a PDF into the upload area or choose it from disk.
@@ -237,7 +260,7 @@ Indexing time depends on PDF length, visual-page count, OpenAI rate limits, and 
 
 ### Ask questions
 
-Enter a question in the composer. CiteCanvas retrieves relevant text and visual descriptions, supplies the strongest page images to the answer model, and streams a response with numbered citations.
+Enter a question in the composer. CiteCanvas retrieves the strongest evidence and streams a response with numbered citations. Normal text questions use text evidence without attaching page images; explicit questions about a diagram, screenshot, chart, image, or page can invoke visual retrieval and show the relevant page evidence.
 
 Useful question styles include:
 
@@ -253,21 +276,21 @@ When a question asks for a flowchart or diagram, CiteCanvas can return a fenced 
 
 ### Inspect evidence
 
-- Retrieved visuals appear directly under the assistant response.
+- Retrieved visuals appear under the assistant response only when the question explicitly needs visual evidence.
 - Select an image card to open the large document viewer.
 - Use citation chips to inspect the page associated with an individual claim.
 - Press Escape or select outside the viewer to close it.
 
 ### Manage documents and conversations
 
-- Remove a PDF from the Sources tab to delete its chunks and rendered page images.
-- Open the Chats tab to revisit or delete conversation history.
-- Upload a revised PDF, wait for it to become ready, then remove the previous revision.
-- Re-upload a failed document to retry ingestion.
+- Administrators can remove a PDF from **Sources** to delete its chunks and rendered page images.
+- Every user can open **Chats** to revisit or delete only their own conversation history.
+- Administrators can upload a revised PDF, wait for it to become ready, then remove the previous revision.
+- Administrators can re-upload a failed document to retry ingestion.
 
 ### Monitor usage
 
-Open **Activity** to review request counts, input/output tokens, cached tokens, model usage, latency, and application events. Vision analysis is recorded separately from chat and embedding usage.
+Administrators can open **Activity** to review request counts, input/output tokens, cached tokens, model usage, latency, application events, and user accounts. Vision analysis is recorded separately from chat and embedding usage.
 
 ## Configuration
 
@@ -275,7 +298,7 @@ Open **Activity** to review request counts, input/output tokens, cached tokens, 
 
 CiteCanvas uses database-backed sessions and two roles:
 
-- Every API containing documents, images, conversations, or chat requires authentication.
+- Every API that accesses documents, images, conversations, or chat requires authentication.
 - Users can search the shared knowledge base, chat, view cited pages, and manage only their own conversations.
 - Administrators can additionally upload, reindex, and delete PDFs; inspect usage and logs; and create, disable, or enable users.
 - There is no public registration endpoint.
@@ -292,6 +315,13 @@ NODE_ENV=production
 The first startup creates the administrator with a salted scrypt password hash and assigns existing conversation history to that administrator. After confirming the first login, remove `ADMIN_PASSWORD` from the environment and restart. Later users are created from the administrator’s Activity panel.
 
 Authentication schema changes are additive. They create `auth_users` and `auth_sessions` and add a nullable owner column to conversations. They do not delete or rebuild `rag_documents`, `rag_chunks`, `rag_images`, retained PDFs, embeddings, vision descriptions, usage, or logs.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `ADMIN_EMAIL` | — | Initial administrator email; required only when no administrator exists |
+| `ADMIN_PASSWORD` | — | Initial administrator password; minimum 12 characters, then remove after bootstrap |
+| `AUTH_SESSION_DAYS` | `7` | Login lifetime in days, constrained to 1–30 |
+| `NODE_ENV` | `development` | Set to `production` in deployment so authentication cookies use production security settings |
 
 ### Models and retrieval
 
@@ -345,10 +375,12 @@ For production, place the complete `data/` directory on persistent storage, conf
 | `rag_documents` | Upload identity, SHA-256 hash, indexing status, progress, and counts |
 | `rag_images` | Rendered page paths, dimensions, MIME type, and vision descriptions |
 | `rag_chunks` | Page-aware text/visual chunks and 1,536-dimensional embeddings |
-| `rag_conversations` | Conversation titles and timestamps |
+| `rag_conversations` | Per-user conversation ownership, titles, and timestamps |
 | `rag_messages` | User/assistant content, citations, model, tokens, and latency |
 | `rag_usage_events` | Chat, embedding, and vision usage measurements |
 | `rag_app_logs` | Privacy-conscious operational events and metadata |
+| `auth_users` | User identity, role, password hash, and enabled/disabled state |
+| `auth_sessions` | Opaque, expiring login sessions |
 
 Foreign keys cascade document deletion to chunks and image metadata. The corresponding image directory is removed from disk by the application. If the process restarts while a document is queued or processing, the record is marked failed so it can be retried explicitly rather than appearing permanently stuck.
 
@@ -387,12 +419,15 @@ Expected health response:
   "phase": "ready",
   "services": {
     "database": "connected",
-    "openai": "configured"
+    "openai": "configured",
+    "authentication": "ready"
   },
   "uptimeMs": 1240,
   "durationMs": 3
 }
 ```
+
+The health route is public so the reverse proxy can check the process. Knowledge-base APIs remain protected; for example, requesting `/api/documents` without a valid session should return `401 Authentication required`.
 
 ## Troubleshooting
 
@@ -417,7 +452,13 @@ CiteCanvas writes secret-safe JSON lines to standard output and standard error, 
 
 Each failure includes an error code and, when recognized, an actionable `hint`. Passwords, API keys, authorization headers, cookies, and credentials embedded in database URLs are redacted.
 
-The example development value `DB_HOST=lerd-postgres-pgvector` only resolves inside the local Lerd container network. If that value was copied to Plesk, replace it with the PostgreSQL hostname or IP reachable from the Plesk server. Verify `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, and `DB_PASSWORD` at the same time. Then restart the Node.js application and request `/api/health`; use its `X-Request-ID` header to find the corresponding log line.
+The example development value `DB_HOST=lerd-postgres-pgvector` only resolves inside the local Lerd container network. Choose the production host according to where Node runs:
+
+- If Node and PostgreSQL are containers on the same Docker network, use the PostgreSQL service/container DNS name, such as `DB_HOST=pgvector`, with `DB_PORT=5432`.
+- If Plesk runs Node on the host and PostgreSQL publishes port 5432 from Docker to that host, use `DB_HOST=127.0.0.1` and `DB_PORT=5432`.
+- If PostgreSQL is remote, use its private hostname or IP and allow the Plesk server through its firewall.
+
+Do not use `localhost` to reach a different container; inside a container it refers to that same container. Verify `DB_DATABASE`, `DB_USERNAME`, and `DB_PASSWORD` at the same time. Then restart the Node.js application and request `/api/health`; use its `X-Request-ID` header to find the corresponding log line.
 
 For Plesk Node.js Toolkit, configure:
 
@@ -441,6 +482,18 @@ tar -czf citecanvas-data-before-auth.tar.gz /absolute/path/to/citecanvas/data
 
 The database dump contains document records, chunks, embeddings, visual descriptions, conversations, and usage. The `data/` archive contains retained source PDFs and rendered page images. Keep the production `data/` directory in place when deploying the updated application; no PDF re-upload or reindex is required.
 
+Deploy authentication to an existing Plesk installation in this order:
+
+1. Back up PostgreSQL and the complete persistent `data/` directory.
+2. Keep the existing database volume and `data/` mount attached to the application.
+3. Set `ADMIN_EMAIL`, a unique `ADMIN_PASSWORD` of at least 12 characters, `AUTH_SESSION_DAYS=7`, and `NODE_ENV=production`.
+4. Deploy the new files, run **NPM Install** and the `build` script, then restart the application.
+5. Confirm `/api/health` reports `authentication: ready` and sign in as the bootstrap administrator.
+6. Remove `ADMIN_PASSWORD` from Plesk’s environment variables and restart again.
+7. Create authorized users from **Activity**. Only administrators can upload or delete files.
+
+Startup performs only additive authentication migrations and preserves the existing PDF index and embeddings. Do not delete the PostgreSQL or `data/` volumes, and do not re-upload the already indexed PDF.
+
 Common connection codes:
 
 - `ENOTFOUND` or `EAI_AGAIN`: hostname or DNS problem.
@@ -451,6 +504,18 @@ Common connection codes:
 - `42501`: the database user lacks a required permission.
 
 Set `REQUEST_LOGGING=false` after diagnosis if successful per-request log lines are too noisy. Startup, database, OpenAI, and failure logs remain enabled.
+
+### Authentication bootstrap fails
+
+If health reports the `authentication_bootstrap` phase, inspect the matching request ID in the application logs. On a database with no administrator, set a valid `ADMIN_EMAIL` and an `ADMIN_PASSWORD` of at least 12 characters, then restart. Once the first administrator can sign in, remove only `ADMIN_PASSWORD` and restart; do not remove or recreate the database.
+
+### `401 Authentication required`
+
+Sign in again. The session may be missing, expired, or invalidated by an administrator. In production, serve CiteCanvas over HTTPS so its secure session cookie can be sent correctly.
+
+### `403 Administrator access required`
+
+The signed-in account is a normal user. Uploading, reindexing, or deleting PDFs and accessing Activity or user management require an administrator account.
 
 ### `OPENAI_API_KEY is not configured`
 
@@ -470,7 +535,7 @@ Current builds normalize PDF and vision text before database insertion. Restart 
 
 ### Images do not appear in an answer
 
-Confirm the document reports at least one visual, then ask a visual-specific question. Existing citations with an `imageUrl` display automatically in the inline evidence gallery.
+Ask an explicit visual question such as “show the diagram on the installation page” or “explain the screenshot.” Ordinary text questions deliberately omit image attachments even when the cited page has a rendered image. If an explicit visual request still shows no image, confirm the document reports at least one visual and that its retained PDF remains in `data/rag-documents/`.
 
 ### Duplicate upload is skipped
 
@@ -479,6 +544,7 @@ Exact duplicates are intentionally ignored after successful indexing. Failed doc
 ## Security notes
 
 - Never commit `.env` or expose the OpenAI key in browser code.
-- Use unique administrator and user passwords, disable accounts that no longer need access, and keep session cookies behind HTTPS.
+- Use unique administrator and user passwords, remove the bootstrap password after first login, disable accounts that no longer need access, and keep session cookies behind HTTPS.
+- There is no public registration endpoint; administrators control all account creation and password resets.
 - Review cited pages before making safety-critical, legal, medical, financial, or hardware decisions.
 - Configure backups for PostgreSQL and persistent rendered-image storage.
