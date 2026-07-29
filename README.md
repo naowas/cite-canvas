@@ -97,7 +97,7 @@ In pgvector SQL, this is `1 - (embedding <=> query_vector)`. PostgreSQL full-tex
 
 ### 4. Contextual retrieval
 
-Normal questions are embedded directly. Only genuinely referential follow-ups—such as “show the image,” “sure,” or “explain that”—are expanded with the preceding request and answer. Standalone short topics remain standalone, preventing an unrelated earlier answer from taking over the new question. The previous assistant response’s visual sources are pinned for explicit visual follow-ups.
+Normal questions are embedded directly after harmless input cleanup, such as removing unmatched wrapping quotes and a stray pronoun pasted after completed punctuation. Lexical retrieval ranks useful terms independently, so one filler word or typo does not require an otherwise relevant PDF passage to contain the entire question verbatim. Only genuinely referential follow-ups—such as “show the image,” “sure,” or “explain that”—are expanded with the preceding request and answer. Standalone short topics remain standalone, preventing an unrelated earlier answer from taking over the new question. The previous assistant response’s visual sources are pinned for explicit visual follow-ups.
 
 Retrieved rows are hydrated with:
 

@@ -13,6 +13,35 @@ const BANGLA_VISUAL_FOLLOWUP = /^(?:(?:আমাকে\s+)?(?:ছবি|চি�
 const BANGLISH_VISUAL_FOLLOWUP = /^(?:(?:amake\s+)?(?:chobi|chhobi|diagram|chart|screenshot)(?:\s*(?:ta|ti))?\s*)?(?:dekhaw|dekhao|dekhau|show\s+koro|show\s+korun)\s*[?.!]*$/iu;
 const SHORT_FOLLOWUP = /^(?:yes|yeah|yep|sure|okay|ok|please|go ahead|do it|continue|more|explain more|tell me more|what about that|and that|same one|acha|accha|ji|ha|hya|thik ache|aro|bujhiye bolen|হ্যাঁ|হ্যা|জি|আচ্ছা|ঠিক আছে|আরও|ব্যাখ্যা করো|ব্যাখ্যা করুন)\s*[?.!।]*$/iu;
 const REFERENTIAL_FOLLOWUP = /^(?:(?:what|how|why|when|where|can you|could you|please)\s*(?:about\s+)?)?(?:it|that|this|those|these|the same|the previous|the above)\b|^(?:(?:eta|eita|oita|seta|এটা|এইটা|ওটা|সেটা)(?:\s+(?:niye|নিয়ে|নিয়ে))?)/iu;
+const TRAILING_ORPHAN_REFERENCE = /([?.!।])\s*(?:["'”’`]\s*)?(?:it|that|this|eta|eita|oita|seta|এটা|এইটা|ওটা|সেটা)\s*[?.!।]*$/iu;
+const SEARCH_STOP_WORDS = new Set([
+  'a', 'an', 'and', 'are', 'as', 'at', 'be', 'can', 'could', 'do', 'does', 'for',
+  'from', 'how', 'i', 'in', 'is', 'it', 'me', 'my', 'of', 'on', 'or', 'please',
+  'should', 'that', 'the', 'this', 'to', 'what', 'when', 'where', 'which', 'why',
+  'will', 'with', 'would', 'you', 'your',
+]);
+
+function normalizeQuestion(question) {
+  let clean = String(question || '').normalize('NFKC').trim();
+  clean = clean
+    .replace(/^[\s"'“”‘’`]+|[\s"'“”‘’`]+$/gu, '')
+    .replace(TRAILING_ORPHAN_REFERENCE, '$1')
+    .replace(/\s+([,.;:?!।])/gu, '$1')
+    .replace(/([?!.।])\1+/gu, '$1')
+    .replace(/\s+/gu, ' ')
+    .trim();
+  return clean || String(question || '').trim();
+}
+
+function lexicalSearchText(question) {
+  const words = normalizeQuestion(question)
+    .toLowerCase()
+    .match(/[\p{L}\p{N}][\p{L}\p{N}._-]*/gu) || [];
+  const useful = [...new Set(words.filter((word) => (
+    !SEARCH_STOP_WORDS.has(word) && (word.length > 1 || /\p{N}/u.test(word))
+  )))].slice(0, 16);
+  return useful.join(' OR ');
+}
 
 function isVisualIntent(question) {
   return VISUAL_INTENT.test(String(question || ''));
@@ -33,7 +62,8 @@ function isContextDependentFollowup(question) {
 }
 
 function contextualizeQuestion(question, history = []) {
-  if (!isContextDependentFollowup(question)) return question;
+  const cleanQuestion = normalizeQuestion(question);
+  if (!isContextDependentFollowup(cleanQuestion)) return cleanQuestion;
   const previousUser = [...history].reverse().find((message) => message.role === 'user');
   const previousAssistant = [...history].reverse().find((message) => message.role === 'assistant');
   const context = [
@@ -41,8 +71,8 @@ function contextualizeQuestion(question, history = []) {
     previousAssistant && `Previous answer: ${String(previousAssistant.content).slice(0, 2200)}`,
   ].filter(Boolean);
   return context.length
-    ? `Current follow-up: ${question}\n${context.join('\n')}`
-    : question;
+    ? `Current follow-up: ${cleanQuestion}\n${context.join('\n')}`
+    : cleanQuestion;
 }
 
 function sourcePageKey(source) {
@@ -225,6 +255,7 @@ async function retrieveSources(question, conversationId = null, history = []) {
   if (!ready.rows[0].has_ready_documents) return [];
 
   const retrievalQuestion = contextualizeQuestion(question, history);
+  const lexicalQuery = lexicalSearchText(retrievalQuestion);
   const embeddingResult = await embedTexts([retrievalQuestion]);
   const [embedding] = embeddingResult.embeddings;
   await recordUsage({
@@ -254,14 +285,14 @@ async function retrieveSources(question, conversationId = null, history = []) {
     ),
     lexical AS (
       SELECT c.id,
-             ts_rank_cd(c.search_vector, plainto_tsquery('simple', $4)) AS lexical_score,
+             ts_rank_cd(c.search_vector, websearch_to_tsquery('simple', $4)) AS lexical_score,
              ROW_NUMBER() OVER (
-               ORDER BY ts_rank_cd(c.search_vector, plainto_tsquery('simple', $4)) DESC
+               ORDER BY ts_rank_cd(c.search_vector, websearch_to_tsquery('simple', $4)) DESC
              ) AS lexical_rank
       FROM rag_chunks c
       JOIN rag_documents d ON d.id = c.document_id
       WHERE d.status = 'ready'
-        AND c.search_vector @@ plainto_tsquery('simple', $4)
+        AND c.search_vector @@ websearch_to_tsquery('simple', $4)
       ORDER BY lexical_score DESC
       LIMIT $3
     ),
@@ -291,7 +322,7 @@ async function retrieveSources(question, conversationId = null, history = []) {
     WHERE COALESCE(s.similarity, 0) >= $2 OR l.id IS NOT NULL
     ORDER BY retrieval_score DESC, similarity DESC
     LIMIT $3
-  `, [vector, config.minSimilarity, candidateLimit, retrievalQuestion, visualIntent]);
+  `, [vector, config.minSimilarity, candidateLimit, lexicalQuery, visualIntent]);
 
   let sources = collapseSourcesByPage(rows, config.retrievalLimit, visualIntent);
   sources = visualIntent
@@ -308,9 +339,10 @@ async function retrieveSources(question, conversationId = null, history = []) {
 }
 
 async function prepareAnswer(question, history, conversationId = null) {
-  const visualIntent = isVisualIntent(question);
-  const retrieved = await retrieveSources(question, conversationId, history);
-  const pinned = isVisualFollowup(question)
+  const cleanQuestion = normalizeQuestion(question);
+  const visualIntent = isVisualIntent(cleanQuestion);
+  const retrieved = await retrieveSources(cleanQuestion, conversationId, history);
+  const pinned = isVisualFollowup(cleanQuestion)
     ? await previousVisualSources(history, config.maxAnswerImages)
     : [];
   let sources = [...pinned, ...retrieved]
@@ -323,7 +355,7 @@ async function prepareAnswer(question, history, conversationId = null) {
   return {
     sources,
     stream: await streamGroundedAnswer({
-      question, history, sources, visualIntent,
+      question: cleanQuestion, history, sources, visualIntent,
     }),
   };
 }
@@ -334,6 +366,8 @@ module.exports = {
   isContextDependentFollowup,
   isVisualFollowup,
   isVisualIntent,
+  lexicalSearchText,
+  normalizeQuestion,
   prepareAnswer,
   retrieveSources,
 };

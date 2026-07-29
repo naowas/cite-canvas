@@ -6,6 +6,8 @@ const {
   isContextDependentFollowup,
   isVisualFollowup,
   isVisualIntent,
+  lexicalSearchText,
+  normalizeQuestion,
 } = require('../src/query');
 
 test('visual follow-ups are detected and contextualized with recent conversation', () => {
@@ -106,4 +108,42 @@ test('Bangla and Banglish visual requests are recognized', () => {
   assert.equal(isVisualFollowup('ছবিটা দেখাও'), true);
   assert.equal(isVisualIntent('wiring diagramta dekhao'), true);
   assert.equal(isVisualFollowup('chobi ta dekhaw'), true);
+});
+
+test('accidental quotes and trailing orphan references do not change retrieval meaning', () => {
+  const expected = 'how to fix wrong location is fmb devices?';
+  assert.equal(normalizeQuestion(expected), expected);
+  assert.equal(normalizeQuestion(`"how to fix wrong location is fmb devices?\n\nit"`), expected);
+  assert.equal(
+    contextualizeQuestion(`"how to fix wrong location is fmb devices?\n\nit"`, []),
+    expected,
+  );
+});
+
+test('lexical search keeps useful terms and does not require filler words', () => {
+  const clean = lexicalSearchText('how to fix wrong location is fmb devices?');
+  const noisy = lexicalSearchText(`"how to fix wrong location is fmb devices?\n\nit"`);
+  assert.equal(noisy, clean);
+  assert.equal(clean, 'fix OR wrong OR location OR fmb OR devices');
+});
+
+test('query cleanup is document-agnostic across policies, procedures, and technical topics', () => {
+  const examples = [
+    ['What is the employee refund policy?', '"What is the employee refund policy? that"'],
+    ['How should I calibrate the temperature sensor?', 'How should I calibrate the temperature sensor?\nthis'],
+    ['Where is the account recovery procedure?', '“Where is the account recovery procedure?\n\nit”'],
+    ['ওয়ারেন্টি দাবি কীভাবে করব?', '“ওয়ারেন্টি দাবি কীভাবে করব?\nএটা”'],
+  ];
+
+  examples.forEach(([clean, noisy]) => {
+    assert.equal(normalizeQuestion(noisy), clean);
+    assert.equal(lexicalSearchText(noisy), lexicalSearchText(clean));
+  });
+});
+
+test('one misspelled term does not remove the remaining lexical evidence', () => {
+  assert.equal(
+    lexicalSearchText('how to reset passwrod for employee portal?'),
+    'reset OR passwrod OR employee OR portal',
+  );
 });
