@@ -9,6 +9,8 @@
     "build": "npm run build:css",
     "start": "node app.js",
     "dev": "npm run build:css && node --watch src/index.js",
+    "eval": "node scripts/evaluate.js",
+    "eval:live": "node scripts/evaluate.js --live",
     "test": "node --test"
   },
   "keywords": [

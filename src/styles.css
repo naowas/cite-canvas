@@ -193,6 +193,19 @@
   .source-chip.visual-source { @apply cursor-zoom-in border-brand-500/20 bg-brand-100/40 text-brand-700 hover:border-brand-500/40 hover:bg-brand-100; }
   .message-usage { @apply mt-3 flex items-center gap-1.5 text-[10px] text-slate-400; }
   .message-usage span { @apply size-0.5 rounded-full bg-slate-300; }
+  .message-feedback { @apply mt-3 border-t border-slate-200/70 pt-2; }
+  .feedback-actions { @apply flex items-center gap-1.5; }
+  .feedback-actions > span { @apply mr-1 text-[10px] font-medium text-slate-400; }
+  .feedback-actions button { @apply grid size-7 cursor-pointer place-items-center rounded-lg border border-slate-200 bg-white text-xs font-bold text-ink-500 transition hover:border-brand-500/30 hover:bg-brand-100 hover:text-brand-700; }
+  .feedback-actions button.active { @apply border-emerald-200 bg-emerald-50 text-emerald-700; }
+  .feedback-actions button.active.negative { @apply border-rose-200 bg-rose-50 text-rose-700; }
+  .feedback-detail { @apply mt-2 grid gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-sm; }
+  .feedback-detail label { @apply grid gap-1 text-[10px] font-bold text-ink-700; }
+  .feedback-detail select, .feedback-detail textarea { @apply w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-[11px] font-normal outline-0 focus:border-brand-500 focus:bg-white; }
+  .feedback-detail textarea { @apply resize-y; }
+  .feedback-detail > div { @apply flex justify-end gap-2; }
+  .feedback-detail > div button { @apply cursor-pointer rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[10px] font-bold text-ink-500; }
+  .feedback-detail > div button[type="submit"] { @apply border-brand-600 bg-brand-600 text-white; }
 
   .composer-wrap { @apply bg-gradient-to-t from-canvas via-canvas to-transparent px-8 pb-4 pt-3; }
   .composer { @apply mx-auto max-w-[900px] rounded-2xl border border-slate-200 bg-white px-4 pb-2.5 pt-3 shadow-panel transition focus-within:border-brand-500/40 focus-within:ring-4 focus-within:ring-brand-100/70; }
@@ -248,6 +261,33 @@
   .user-row span { @apply text-[9px] text-ink-500; }
   .user-row button { @apply cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-1 text-[9px] font-semibold text-ink-500 hover:border-rose-200 hover:text-rose-600; }
   .user-row small { @apply rounded-full bg-brand-100 px-2 py-1 text-[8px] font-bold text-brand-700; }
+
+  .quality-grid { @apply grid grid-cols-2 gap-2; }
+  .quality-grid article { @apply rounded-xl border border-slate-200 bg-white p-3; }
+  .quality-grid span { @apply block text-[9px] text-ink-500; }
+  .quality-grid strong { @apply mt-1 block text-lg font-extrabold; }
+  .quality-subtitle { @apply mb-2 mt-5; }
+  .quality-review-list, .eval-case-list, .eval-run-list { @apply grid gap-2; }
+  .quality-review-card { @apply rounded-xl border border-amber-200 bg-white p-3 shadow-sm; }
+  .quality-review-card header { @apply mb-2 flex items-center justify-between; }
+  .quality-review-card header span { @apply rounded-full bg-amber-100 px-2 py-1 text-[8px] font-extrabold uppercase tracking-wide text-amber-700; }
+  .quality-review-card header small { @apply text-[9px] text-ink-500; }
+  .quality-review-card > strong { @apply block text-[11px] leading-relaxed; }
+  .quality-comment { @apply my-2 rounded-lg bg-slate-50 p-2 text-[10px] text-ink-500; }
+  .quality-review-card details { @apply my-2 text-[10px] text-ink-500; }
+  .quality-review-card summary { @apply cursor-pointer font-bold text-brand-700; }
+  .quality-review-card details p { @apply max-h-36 overflow-y-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-2; }
+  .quality-review-card > label { @apply mt-2 grid gap-1 text-[9px] font-bold text-ink-700; }
+  .quality-review-card textarea, .quality-review-card input { @apply w-full resize-y rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-[10px] font-normal outline-0 focus:border-brand-500 focus:bg-white; }
+  .quality-review-card footer { @apply mt-3 flex justify-end gap-2; }
+  .quality-review-card footer button { @apply cursor-pointer rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[9px] font-bold text-ink-500 disabled:opacity-50; }
+  .quality-review-card footer button.primary { @apply border-brand-600 bg-brand-600 text-white; }
+  .eval-case-row, .eval-run-row { @apply rounded-xl border border-slate-200 bg-white px-3 py-2.5; }
+  .eval-case-row strong, .eval-case-row span, .eval-run-row strong, .eval-run-row span { @apply block; }
+  .eval-case-row strong { @apply text-[10px]; }
+  .eval-case-row span, .eval-run-row span, .eval-run-row small { @apply text-[9px] text-ink-500; }
+  .eval-run-row { @apply flex items-center justify-between gap-2; }
+  .eval-run-row strong { @apply text-[10px]; }
 
   .image-viewer { @apply fixed inset-0 z-[60] grid place-items-center bg-slate-950/85 p-5 backdrop-blur-md; }
   .image-viewer-panel { @apply relative flex max-h-[94vh] w-[min(1100px,96vw)] flex-col overflow-hidden rounded-2xl bg-white shadow-2xl; }

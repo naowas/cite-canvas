@@ -147,6 +147,79 @@ async function initDb() {
     )
   `);
 
+    phase = 'quality_schema';
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS rag_answer_runs (
+      id UUID PRIMARY KEY,
+      assistant_message_id BIGINT NOT NULL UNIQUE
+        REFERENCES rag_messages(id) ON DELETE CASCADE,
+      user_message_id BIGINT REFERENCES rag_messages(id) ON DELETE SET NULL,
+      conversation_id UUID NOT NULL REFERENCES rag_conversations(id) ON DELETE CASCADE,
+      user_id UUID REFERENCES auth_users(id) ON DELETE SET NULL,
+      question TEXT NOT NULL,
+      normalized_question TEXT NOT NULL,
+      answer TEXT NOT NULL,
+      sources JSONB NOT NULL DEFAULT '[]'::jsonb,
+      model TEXT,
+      prompt_version TEXT NOT NULL,
+      retrieval_version TEXT NOT NULL,
+      latency_ms INTEGER,
+      total_tokens INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS rag_message_feedback (
+      id BIGSERIAL PRIMARY KEY,
+      assistant_message_id BIGINT NOT NULL UNIQUE
+        REFERENCES rag_messages(id) ON DELETE CASCADE,
+      user_id UUID REFERENCES auth_users(id) ON DELETE SET NULL,
+      rating SMALLINT NOT NULL CHECK (rating IN (-1, 1)),
+      reason TEXT NOT NULL,
+      comment TEXT,
+      status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'reviewed', 'dismissed', 'incorporated')),
+      reviewed_by UUID REFERENCES auth_users(id) ON DELETE SET NULL,
+      reviewer_notes TEXT,
+      reviewed_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS rag_eval_cases (
+      id UUID PRIMARY KEY,
+      feedback_id BIGINT UNIQUE REFERENCES rag_message_feedback(id) ON DELETE SET NULL,
+      question TEXT NOT NULL,
+      expected_answer TEXT NOT NULL,
+      expected_sources JSONB NOT NULL DEFAULT '[]'::jsonb,
+      language TEXT NOT NULL DEFAULT 'auto',
+      notes TEXT,
+      active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_by UUID REFERENCES auth_users(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS rag_eval_runs (
+      id UUID PRIMARY KEY,
+      mode TEXT NOT NULL CHECK (mode IN ('baseline', 'live')),
+      case_count INTEGER NOT NULL,
+      passed_count INTEGER NOT NULL,
+      pass_rate DOUBLE PRECISION NOT NULL,
+      overall_score DOUBLE PRECISION NOT NULL,
+      source_score DOUBLE PRECISION NOT NULL,
+      answer_score DOUBLE PRECISION NOT NULL,
+      citation_score DOUBLE PRECISION NOT NULL,
+      language_score DOUBLE PRECISION NOT NULL,
+      prompt_version TEXT NOT NULL,
+      retrieval_version TEXT NOT NULL,
+      results JSONB NOT NULL DEFAULT '[]'::jsonb,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
     phase = 'usage_and_logs_schema';
   await pool.query(`
     CREATE TABLE IF NOT EXISTS rag_usage_events (
@@ -196,6 +269,10 @@ async function initDb() {
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS rag_images_document_id_idx ON rag_images (document_id, page_number)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS rag_messages_conversation_idx ON rag_messages (conversation_id, created_at)`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS rag_answer_runs_question_idx ON rag_answer_runs (normalized_question, created_at DESC)`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS rag_feedback_status_idx ON rag_message_feedback (status, created_at)`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS rag_eval_cases_active_idx ON rag_eval_cases (active, created_at DESC)`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS rag_eval_runs_created_idx ON rag_eval_runs (created_at DESC)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS auth_sessions_user_idx ON auth_sessions (user_id, expires_at)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS rag_conversations_user_idx ON rag_conversations (user_id, updated_at DESC)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS rag_usage_created_idx ON rag_usage_events (created_at DESC)`);

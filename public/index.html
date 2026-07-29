@@ -135,9 +135,9 @@
     </main>
   </div>
   <div class="drawer-backdrop" id="drawerBackdrop" hidden></div>
-  <aside class="activity-drawer" id="activityDrawer" aria-label="Activity and token usage" aria-hidden="true">
+  <aside class="activity-drawer" id="activityDrawer" aria-label="Activity, quality, and token usage" aria-hidden="true">
     <header class="drawer-head">
-      <div><p class="eyebrow">Observability</p><h2>Activity & usage</h2></div>
+      <div><p class="eyebrow">Observability</p><h2>Activity & quality</h2></div>
       <button class="icon-button" id="activityClose" aria-label="Close activity panel">×</button>
     </header>
     <section class="usage-grid">
@@ -149,6 +149,21 @@
     <section class="usage-section">
       <div class="section-title"><h3>Usage by model</h3><span>30 days</span></div>
       <div class="model-usage" id="modelUsage"></div>
+    </section>
+    <section class="usage-section quality-section">
+      <div class="section-title"><h3>Answer quality</h3><span>Feedback loop</span></div>
+      <div class="quality-grid">
+        <article><span>Satisfaction</span><strong id="qualitySatisfaction">0%</strong></article>
+        <article><span>Helpful</span><strong id="qualityHelpful">0</strong></article>
+        <article><span>Needs review</span><strong id="qualityPending">0</strong></article>
+        <article><span>Eval cases</span><strong id="qualityEvalCases">0</strong></article>
+      </div>
+      <div class="section-title quality-subtitle"><h3>Review queue</h3><span>Oldest first</span></div>
+      <div class="quality-review-list" id="qualityReviewList"></div>
+      <div class="section-title quality-subtitle"><h3>Evaluation dataset</h3><span>Reviewed examples</span></div>
+      <div class="eval-case-list" id="evalCaseList"></div>
+      <div class="section-title quality-subtitle"><h3>Evaluation runs</h3><span>Baseline or live</span></div>
+      <div class="eval-run-list" id="evalRunList"></div>
     </section>
     <section class="usage-section user-admin-section">
       <div class="section-title"><h3>Authorized users</h3><span>Admin only</span></div>

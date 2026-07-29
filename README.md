@@ -22,6 +22,9 @@ The name reflects the product’s purpose: **Cite** for grounded, traceable evid
 - Require database-backed authentication for every knowledge-base and chat API.
 - Keep each user’s conversation history private while sharing the indexed knowledge base.
 - Restrict document ingestion, deletion, user management, usage, and logs to administrators.
+- Collect answer-level helpful or improvement feedback without training on raw conversations.
+- Promote administrator-reviewed corrections into a versioned evaluation dataset.
+- Track prompt/retrieval versions and run repeatable baseline or live quality evaluations.
 - Provide responsive source management, chat history, user management, and observability views.
 
 ## How it works
@@ -237,6 +240,8 @@ Available scripts:
 | `npm run build` | Build the minified Tailwind stylesheet |
 | `npm run watch:css` | Rebuild Tailwind styles when files change |
 | `npm test` | Run the Node test suite |
+| `npm run eval` | Score approved evaluation cases against their captured baseline answers without OpenAI calls |
+| `npm run eval:live` | Generate and score fresh answers for approved cases; incurs normal embedding/chat API usage |
 
 ## Usage guide
 
@@ -295,7 +300,22 @@ When a question asks for a flowchart or diagram, CiteCanvas can return a fenced 
 
 ### Monitor usage
 
-Administrators can open **Activity** to review request counts, input/output tokens, cached tokens, model usage, latency, application events, and user accounts. Vision analysis is recorded separately from chat and embedding usage.
+Administrators can open **Activity** to review request counts, input/output tokens, cached tokens, model usage, latency, answer quality, application events, and user accounts. Vision analysis is recorded separately from chat and embedding usage.
+
+### Improve answers over time
+
+Every persisted assistant answer includes helpful and needs-improvement controls:
+
+1. A helpful vote is stored as reviewed positive feedback.
+2. A needs-improvement vote asks whether the answer was incorrect, incomplete, based on the wrong source, misunderstood the question, used the wrong language, or had another problem.
+3. Negative feedback enters the administrator’s **Activity → Answer quality** review queue.
+4. The administrator writes the corrected expected answer and promotes the example into the evaluation dataset, or dismisses invalid feedback.
+5. For sufficiently similar future questions, the retriever pins the document pages approved in the evaluation case ahead of ordinary hybrid-search results. This lets reviewed source corrections improve later answers without trusting raw feedback or bypassing source grounding.
+6. `npm run eval` records a cost-free baseline evaluation. `npm run eval:live` deliberately sends every active case through the current RAG pipeline and therefore uses OpenAI tokens.
+
+Evaluation scores track expected-page retrieval, expected-answer term coverage, citation presence, and response-language consistency. Each answer snapshot records the model, prompt version, retrieval version, sources, latency, and tokens so changes remain measurable and reversible.
+
+CiteCanvas never automatically trains on user votes or unreviewed conversations. Human review is required before a correction becomes an evaluation case.
 
 ## Configuration
 
@@ -382,12 +402,18 @@ For production, place the complete `data/` directory on persistent storage, conf
 | `rag_chunks` | Page-aware text/visual chunks and 1,536-dimensional embeddings |
 | `rag_conversations` | Per-user conversation ownership, titles, and timestamps |
 | `rag_messages` | User/assistant content, citations, model, tokens, and latency |
+| `rag_answer_runs` | Immutable question, answer, source, model, prompt, retrieval, latency, and token snapshots |
+| `rag_message_feedback` | One user rating per assistant answer plus review state and notes |
+| `rag_eval_cases` | Administrator-approved questions, expected answers, expected pages, and language |
+| `rag_eval_runs` | Versioned baseline/live evaluation results and component scores |
 | `rag_usage_events` | Chat, embedding, and vision usage measurements |
 | `rag_app_logs` | Privacy-conscious operational events and metadata |
 | `auth_users` | User identity, role, password hash, and enabled/disabled state |
 | `auth_sessions` | Opaque, expiring login sessions |
 
 Foreign keys cascade document deletion to chunks and image metadata. The corresponding image directory is removed from disk by the application. If the process restarts while a document is queued or processing, the record is marked failed so it can be retried explicitly rather than appearing permanently stuck.
+
+Quality schema migrations are additive and do not rewrite documents, chunks, embeddings, images, conversations, or messages. Deleting a conversation removes its answer snapshots and feedback; promoted evaluation cases retain their reviewed question and expected-answer snapshot.
 
 ## RAG tuning guide
 
@@ -402,6 +428,8 @@ Tune retrieval with a representative question set rather than changing values fr
 - Increase `MAX_ANSWER_IMAGES` only when questions genuinely require comparing several pages.
 
 After changing the embedding model, embedding dimensions, chunking policy, or visual-description prompt, re-index documents and rerun retrieval evaluations. Existing vectors are not comparable across embedding models.
+
+Before deploying a prompt or retrieval change, run `npm run eval`, inspect failures, then optionally run `npm run eval:live` inside the application runtime. In Docker, execute the command in the Node application container so its database hostname resolves. Compare pass rate plus source, answer, citation, and language scores against the previous version before deployment.
 
 ## Verification
 
@@ -551,5 +579,6 @@ Exact duplicates are intentionally ignored after successful indexing. Failed doc
 - Never commit `.env` or expose the OpenAI key in browser code.
 - Use unique administrator and user passwords, remove the bootstrap password after first login, disable accounts that no longer need access, and keep session cookies behind HTTPS.
 - There is no public registration endpoint; administrators control all account creation and password resets.
+- Treat user feedback as untrusted until an administrator reviews it; never automatically fine-tune or alter retrieval from a raw vote.
 - Review cited pages before making safety-critical, legal, medical, financial, or hardware decisions.
 - Configure backups for PostgreSQL and persistent rendered-image storage.

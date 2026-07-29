@@ -43,6 +43,22 @@ function lexicalSearchText(question) {
   return useful.join(' OR ');
 }
 
+function reviewedCaseSimilarity(question, candidateQuestion) {
+  const normalizedQuestion = normalizeQuestion(question).toLowerCase();
+  const normalizedCandidate = normalizeQuestion(candidateQuestion).toLowerCase();
+  if (!normalizedQuestion || !normalizedCandidate) return 0;
+  if (normalizedQuestion === normalizedCandidate) return 1;
+
+  const questionTerms = lexicalSearchText(normalizedQuestion).split(' OR ').filter(Boolean);
+  const candidateTerms = new Set(
+    lexicalSearchText(normalizedCandidate).split(' OR ').filter(Boolean),
+  );
+  if (!questionTerms.length || !candidateTerms.size) return 0;
+  const overlap = questionTerms.filter((term) => candidateTerms.has(term)).length;
+  if (overlap < Math.min(2, questionTerms.length, candidateTerms.size)) return 0;
+  return (2 * overlap) / (questionTerms.length + candidateTerms.size);
+}
+
 function isVisualIntent(question) {
   return VISUAL_INTENT.test(String(question || ''));
 }
@@ -248,6 +264,71 @@ async function previousVisualSources(history = [], limit = 3) {
   return hydrateSourceImages(rows);
 }
 
+async function retrieveReviewedSources(question, visualIntent = false, limit = 3) {
+  const { rows: cases } = await pool.query(`
+    SELECT id, question, expected_sources
+    FROM rag_eval_cases
+    WHERE active = TRUE AND jsonb_array_length(expected_sources) > 0
+    ORDER BY updated_at DESC
+    LIMIT 500
+  `);
+  const matched = cases.map((testCase) => ({
+    ...testCase,
+    similarity: reviewedCaseSimilarity(question, testCase.question),
+  })).filter((testCase) => testCase.similarity >= 0.45)
+    .sort((left, right) => right.similarity - left.similarity)
+    .slice(0, 2);
+
+  const wanted = matched.flatMap((testCase) => testCase.expected_sources.map((source) => ({
+    document_id: source.documentId || source.document_id,
+    page_number: Number(source.page || source.page_number),
+  }))).filter((source, index, all) => (
+    source.document_id && source.page_number > 0
+    && all.findIndex((item) => (
+      item.document_id === source.document_id && item.page_number === source.page_number
+    )) === index
+  )).slice(0, limit).map((source, priority) => ({ ...source, priority }));
+  if (!wanted.length) return [];
+
+  const { rows } = await pool.query(`
+    WITH wanted AS (
+      SELECT * FROM jsonb_to_recordset($1::jsonb)
+        AS page(document_id UUID, page_number INTEGER, priority INTEGER)
+    )
+    SELECT c.id, c.content, c.page_number, d.id AS document_id,
+           d.original_name AS document_name, d.storage_path AS document_storage_path,
+           i.id AS image_id, i.storage_path AS image_storage_path,
+           i.mime_type AS image_mime_type,
+           CASE WHEN c.image_id IS NULL THEN 'text' ELSE 'visual' END AS source_kind,
+           1::float AS similarity, 2::float AS retrieval_score
+    FROM wanted w
+    JOIN rag_documents d ON d.id = w.document_id AND d.status = 'ready'
+    JOIN LATERAL (
+      SELECT chunk.id, chunk.content, chunk.page_number, chunk.image_id
+      FROM rag_chunks chunk
+      WHERE chunk.document_id = w.document_id
+        AND chunk.page_number = w.page_number
+      ORDER BY (chunk.image_id IS NULL) DESC, chunk.id
+      LIMIT 1
+    ) c ON TRUE
+    LEFT JOIN rag_images i
+      ON i.document_id = d.id AND i.page_number = c.page_number
+    ORDER BY w.priority
+  `, [JSON.stringify(wanted)]);
+  const safeRows = visualIntent ? rows : rows.map((row) => ({
+    ...row,
+    image_id: null,
+    image_storage_path: null,
+    image_mime_type: null,
+    source_kind: 'text',
+  }));
+  await logEvent('info', 'retrieval.reviewed_guidance_applied', 'Administrator-reviewed source guidance was applied.', {
+    matchedCaseIds: matched.map((testCase) => testCase.id),
+    pages: wanted.map((source) => `${source.document_id}:${source.page_number}`),
+  });
+  return hydrateSourceImages(safeRows);
+}
+
 async function retrieveSources(question, conversationId = null, history = []) {
   const ready = await pool.query(`
     SELECT EXISTS (SELECT 1 FROM rag_documents WHERE status = 'ready') AS has_ready_documents
@@ -341,11 +422,14 @@ async function retrieveSources(question, conversationId = null, history = []) {
 async function prepareAnswer(question, history, conversationId = null) {
   const cleanQuestion = normalizeQuestion(question);
   const visualIntent = isVisualIntent(cleanQuestion);
-  const retrieved = await retrieveSources(cleanQuestion, conversationId, history);
+  const [retrieved, reviewed] = await Promise.all([
+    retrieveSources(cleanQuestion, conversationId, history),
+    retrieveReviewedSources(cleanQuestion, visualIntent),
+  ]);
   const pinned = isVisualFollowup(cleanQuestion)
     ? await previousVisualSources(history, config.maxAnswerImages)
     : [];
-  let sources = [...pinned, ...retrieved]
+  let sources = [...pinned, ...reviewed, ...retrieved]
     .filter((source, index, all) => (
       all.findIndex((item) => sourcePageKey(item) === sourcePageKey(source)) === index
     ))
@@ -369,5 +453,7 @@ module.exports = {
   lexicalSearchText,
   normalizeQuestion,
   prepareAnswer,
+  retrieveReviewedSources,
   retrieveSources,
+  reviewedCaseSimilarity,
 };

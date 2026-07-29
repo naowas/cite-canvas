@@ -35,6 +35,9 @@ const elements = {
   toastStack: document.querySelector('#toastStack'),
   userCreateForm: document.querySelector('#userCreateForm'),
   userList: document.querySelector('#userList'),
+  qualityReviewList: document.querySelector('#qualityReviewList'),
+  evalCaseList: document.querySelector('#evalCaseList'),
+  evalRunList: document.querySelector('#evalRunList'),
 };
 
 const state = {
@@ -436,6 +439,35 @@ function usageMarkup(usage = {}, latencyMs = null) {
   return `<div class="message-usage">${numberFormatter.format(total)} tokens${latency ? `<span></span>${(latency / 1000).toFixed(1)}s` : ''}${usage.model ? `<span></span>${escapeHtml(usage.model)}` : ''}</div>`;
 }
 
+function feedbackMarkup(messageId, feedback = {}) {
+  if (!messageId) return '';
+  const rating = Number(feedback.feedback_rating ?? feedback.rating ?? 0);
+  return `
+    <section class="message-feedback" data-message-feedback="${messageId}">
+      <div class="feedback-actions">
+        <span>${rating ? 'Feedback saved' : 'Was this helpful?'}</span>
+        <button type="button" class="${rating === 1 ? 'active' : ''}" data-feedback-rating="1" aria-label="Helpful answer" title="Helpful">✓</button>
+        <button type="button" class="${rating === -1 ? 'active negative' : ''}" data-feedback-rating="-1" aria-label="Answer needs improvement" title="Needs improvement">×</button>
+      </div>
+      <form class="feedback-detail" hidden>
+        <label>What should improve?
+          <select name="reason">
+            <option value="incorrect">Incorrect answer</option>
+            <option value="incomplete">Incomplete answer</option>
+            <option value="wrong_source">Wrong source or page</option>
+            <option value="misunderstood">Misunderstood the question</option>
+            <option value="wrong_language">Wrong language</option>
+            <option value="other">Other</option>
+          </select>
+        </label>
+        <label>Optional detail
+          <textarea name="comment" maxlength="1500" rows="2" placeholder="Tell the administrator what was missing…"></textarea>
+        </label>
+        <div><button type="button" data-feedback-cancel>Cancel</button><button type="submit">Send feedback</button></div>
+      </form>
+    </section>`;
+}
+
 function sourceMarkup(sources = []) {
   if (!sources.length) return '';
   return `<div class="source-strip"><span class="source-label">Sources</span>${sources.map((source) => (
@@ -481,7 +513,7 @@ function addMessage(role, content = '', options = {}) {
     : '<div class="thinking"><i></i><i></i><i></i></div>';
   node.innerHTML = role === 'user'
     ? `<div class="message-body">${body}</div><div class="message-avatar">You</div>`
-    : `<div class="message-body">${body}</div>`;
+    : `<div class="message-body">${body}</div>${content ? feedbackMarkup(options.id, options) : ''}`;
   elements.messages.append(node);
   if (role === 'assistant' && content) void renderMermaidDiagrams(node);
   elements.conversation.scrollTop = elements.conversation.scrollHeight;
@@ -540,6 +572,7 @@ async function askQuestion(question) {
   let answer = '';
   let sources = [];
   let usage = {};
+  let assistantMessageId = null;
   try {
     const response = await apiFetch('/api/chat', {
       method: 'POST',
@@ -569,6 +602,7 @@ async function askQuestion(question) {
         }
         if (message.event === 'sources') sources = message.data;
         if (message.event === 'usage') usage = message.data;
+        if (message.event === 'done') assistantMessageId = message.data.messageId;
         if (message.event === 'delta') {
           answer += message.data.text;
           bodyNode.innerHTML = renderMarkdown(answer);
@@ -578,6 +612,10 @@ async function askQuestion(question) {
       }
     }
     bodyNode.innerHTML = `${renderMarkdown(answer)}${visualGalleryMarkup(sources)}${sourceMarkup(sources)}${usageMarkup(usage, usage.latencyMs)}`;
+    if (assistantMessageId) {
+      assistant.dataset.messageId = assistantMessageId;
+      assistant.insertAdjacentHTML('beforeend', feedbackMarkup(assistantMessageId));
+    }
     await renderMermaidDiagrams(bodyNode);
     await Promise.all([loadConversations(), loadActivity()]);
   } catch (error) {
@@ -588,6 +626,21 @@ async function askQuestion(question) {
     elements.sendButton.disabled = false;
     elements.questionInput.focus();
   }
+}
+
+async function submitAnswerFeedback(widget, payload) {
+  const messageId = widget.dataset.messageFeedback;
+  const response = await apiFetch(`/api/messages/${messageId}/feedback`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Feedback could not be saved.');
+  widget.outerHTML = feedbackMarkup(messageId, data.feedback);
+  toast(payload.rating === 1
+    ? 'Thanks—this answer was marked helpful.'
+    : 'Thanks—the answer was sent for administrator review.');
 }
 
 function renderActivity(usage, logs) {
@@ -615,6 +668,47 @@ function renderActivity(usage, logs) {
   `).join('') : '<div class="empty-docs">No application events yet.</div>';
 }
 
+function renderQuality(quality) {
+  const summary = quality.summary || {};
+  document.querySelector('#qualitySatisfaction').textContent = `${Number(summary.satisfaction_percent || 0).toFixed(1)}%`;
+  document.querySelector('#qualityHelpful').textContent = numberFormatter.format(summary.helpful || 0);
+  document.querySelector('#qualityPending').textContent = numberFormatter.format(summary.pending || 0);
+  document.querySelector('#qualityEvalCases').textContent = numberFormatter.format(summary.eval_cases || 0);
+
+  elements.qualityReviewList.innerHTML = quality.feedback.length ? quality.feedback.map((item) => `
+    <article class="quality-review-card" data-quality-feedback="${item.id}">
+      <header><span>${escapeHtml(item.reason.replaceAll('_', ' '))}</span><small>${relativeTime(item.created_at)}</small></header>
+      <strong>${escapeHtml(item.question || 'Question unavailable')}</strong>
+      ${item.comment ? `<p class="quality-comment">${escapeHtml(item.comment)}</p>` : ''}
+      <details><summary>Current answer</summary><p>${escapeHtml(item.answer)}</p></details>
+      <label>Correct expected answer
+        <textarea rows="4" maxlength="12000" data-quality-correction placeholder="Write the answer this question should receive…"></textarea>
+      </label>
+      <label>Reviewer notes
+        <input maxlength="2000" data-quality-notes placeholder="Why this example is useful">
+      </label>
+      <footer>
+        <button type="button" data-quality-action="dismiss">Dismiss</button>
+        <button type="button" class="primary" data-quality-action="promote">Add to evaluations</button>
+      </footer>
+    </article>
+  `).join('') : '<div class="empty-docs">No answers need review.</div>';
+
+  elements.evalCaseList.innerHTML = quality.evalCases.length ? quality.evalCases.map((item) => `
+    <article class="eval-case-row">
+      <strong>${escapeHtml(item.question)}</strong>
+      <span>${escapeHtml(item.language)} · ${relativeTime(item.created_at)}</span>
+    </article>
+  `).join('') : '<div class="empty-docs">Approved feedback will become evaluation cases.</div>';
+
+  elements.evalRunList.innerHTML = quality.evalRuns.length ? quality.evalRuns.map((item) => `
+    <article class="eval-run-row">
+      <div><strong>${Math.round(Number(item.pass_rate) * 100)}% pass</strong><span>${escapeHtml(item.mode)} · ${item.passed_count}/${item.case_count} cases</span></div>
+      <small>${relativeTime(item.created_at)}</small>
+    </article>
+  `).join('') : '<div class="empty-docs">Run <code>npm run eval</code> after approving cases.</div>';
+}
+
 function renderUsers() {
   elements.userList.innerHTML = state.users.length ? state.users.map((user) => `
     <article class="user-row ${user.active ? '' : 'inactive'}">
@@ -640,13 +734,19 @@ async function loadUsers() {
 async function loadActivity() {
   if (!isAdmin()) return;
   try {
-    const [usageResponse, logsResponse] = await Promise.all([
+    const [usageResponse, logsResponse, qualityResponse] = await Promise.all([
       apiFetch('/api/usage?days=30'),
       apiFetch('/api/logs?limit=80'),
+      apiFetch('/api/admin/quality?limit=30'),
     ]);
-    if (!usageResponse.ok || !logsResponse.ok) throw new Error('Activity data could not be loaded.');
-    const [usage, logs] = await Promise.all([usageResponse.json(), logsResponse.json()]);
+    if (!usageResponse.ok || !logsResponse.ok || !qualityResponse.ok) {
+      throw new Error('Activity data could not be loaded.');
+    }
+    const [usage, logs, quality] = await Promise.all([
+      usageResponse.json(), logsResponse.json(), qualityResponse.json(),
+    ]);
     renderActivity(usage, logs.logs);
+    renderQuality(quality);
     await loadUsers();
   } catch (error) {
     if (elements.activityDrawer.classList.contains('open')) toast(error.message, 'error');
@@ -725,7 +825,28 @@ elements.historyList.addEventListener('click', async (event) => {
   if (card) openConversation(card.dataset.conversation);
 });
 
-elements.messages.addEventListener('click', (event) => {
+elements.messages.addEventListener('click', async (event) => {
+  const feedbackButton = event.target.closest('[data-feedback-rating]');
+  if (feedbackButton) {
+    const widget = feedbackButton.closest('[data-message-feedback]');
+    const rating = Number(feedbackButton.dataset.feedbackRating);
+    if (rating === -1) {
+      widget.querySelector('.feedback-detail').hidden = false;
+      widget.querySelector('select').focus();
+      return;
+    }
+    try {
+      await submitAnswerFeedback(widget, { rating: 1, reason: 'helpful' });
+    } catch (error) {
+      toast(error.message, 'error');
+    }
+    return;
+  }
+  const feedbackCancel = event.target.closest('[data-feedback-cancel]');
+  if (feedbackCancel) {
+    feedbackCancel.closest('.feedback-detail').hidden = true;
+    return;
+  }
   const diagramControl = event.target.closest('[data-diagram-action]');
   if (diagramControl) {
     const diagram = diagramControl.closest('[data-mermaid-diagram]');
@@ -745,6 +866,25 @@ elements.messages.addEventListener('click', (event) => {
     name: target.dataset.imageName,
     page: target.dataset.imagePage,
   });
+});
+
+elements.messages.addEventListener('submit', async (event) => {
+  const form = event.target.closest('.feedback-detail');
+  if (!form) return;
+  event.preventDefault();
+  const widget = form.closest('[data-message-feedback]');
+  const submit = form.querySelector('[type="submit"]');
+  submit.disabled = true;
+  try {
+    await submitAnswerFeedback(widget, {
+      rating: -1,
+      reason: form.elements.reason.value,
+      comment: form.elements.comment.value,
+    });
+  } catch (error) {
+    submit.disabled = false;
+    toast(error.message, 'error');
+  }
 });
 
 elements.chatForm.addEventListener('submit', (event) => {
@@ -847,6 +987,35 @@ elements.userList.addEventListener('click', async (event) => {
     toast(`${data.user.email} is now ${data.user.active ? 'active' : 'disabled'}.`);
     return loadUsers();
   } catch (error) {
+    return toast(error.message, 'error');
+  }
+});
+
+elements.qualityReviewList.addEventListener('click', async (event) => {
+  const button = event.target.closest('[data-quality-action]');
+  if (!button) return;
+  const card = button.closest('[data-quality-feedback]');
+  const action = button.dataset.qualityAction;
+  const correctedAnswer = card.querySelector('[data-quality-correction]').value.trim();
+  const reviewerNotes = card.querySelector('[data-quality-notes]').value.trim();
+  if (action === 'promote' && correctedAnswer.length < 10) {
+    return toast('Enter the corrected expected answer before adding this case.', 'error');
+  }
+  card.querySelectorAll('button').forEach((item) => { item.disabled = true; });
+  try {
+    const response = await apiFetch(`/api/admin/feedback/${card.dataset.qualityFeedback}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, correctedAnswer, reviewerNotes }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Feedback could not be reviewed.');
+    toast(action === 'promote'
+      ? 'Evaluation case created from the reviewed answer.'
+      : 'Feedback dismissed.');
+    return loadActivity();
+  } catch (error) {
+    card.querySelectorAll('button').forEach((item) => { item.disabled = false; });
     return toast(error.message, 'error');
   }
 });

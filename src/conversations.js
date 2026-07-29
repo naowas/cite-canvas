@@ -37,9 +37,13 @@ async function getConversation(id, userId) {
   );
   if (!conversation.rows[0]) return null;
   const messages = await pool.query(`
-    SELECT id, role, content, sources, model, input_tokens, output_tokens,
-           total_tokens, cached_tokens, reasoning_tokens, latency_ms, created_at
-    FROM rag_messages WHERE conversation_id = $1 ORDER BY created_at, id
+    SELECT m.id, m.role, m.content, m.sources, m.model, m.input_tokens, m.output_tokens,
+           m.total_tokens, m.cached_tokens, m.reasoning_tokens, m.latency_ms, m.created_at,
+           f.rating AS feedback_rating, f.reason AS feedback_reason,
+           f.comment AS feedback_comment, f.status AS feedback_status
+    FROM rag_messages m
+    LEFT JOIN rag_message_feedback f ON f.assistant_message_id = m.id
+    WHERE m.conversation_id = $1 ORDER BY m.created_at, m.id
   `, [id]);
   return { ...conversation.rows[0], messages: messages.rows };
 }

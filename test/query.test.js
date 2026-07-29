@@ -8,6 +8,7 @@ const {
   isVisualIntent,
   lexicalSearchText,
   normalizeQuestion,
+  reviewedCaseSimilarity,
 } = require('../src/query');
 
 test('visual follow-ups are detected and contextualized with recent conversation', () => {
@@ -145,5 +146,32 @@ test('one misspelled term does not remove the remaining lexical evidence', () =>
   assert.equal(
     lexicalSearchText('how to reset passwrod for employee portal?'),
     'reset OR passwrod OR employee OR portal',
+  );
+});
+
+test('reviewed cases match equivalent questions without overmatching broad topics', () => {
+  assert.equal(
+    reviewedCaseSimilarity(
+      'How to fix wrong location on FMB devices?',
+      'How do I fix an incorrect location reported by an FMB device?',
+    ) >= 0.45,
+    true,
+  );
+  assert.equal(
+    reviewedCaseSimilarity(
+      'What is the employee refund policy?',
+      'How do I fix an incorrect location reported by an FMB device?',
+    ),
+    0,
+  );
+});
+
+test('reviewed cases match normalized noisy versions of the same question', () => {
+  assert.equal(
+    reviewedCaseSimilarity(
+      '"How to fix wrong location on FMB devices? it"',
+      'How to fix wrong location on FMB devices?',
+    ),
+    1,
   );
 });

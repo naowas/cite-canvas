@@ -28,6 +28,9 @@ const {
   bootstrapAdmin, createUser, listUsers, login, logout, requireAdmin, requireAuth,
   requireSameOrigin, sessionCookie, updateUser,
 } = require('./auth');
+const {
+  createAnswerRun, getQualityDashboard, reviewFeedback, submitFeedback,
+} = require('./quality');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -287,11 +290,77 @@ app.delete('/api/conversations/:id', async (req, res, next) => {
   }
 });
 
+app.put('/api/messages/:id/feedback', async (req, res, next) => {
+  try {
+    const assistantMessageId = Number(req.params.id);
+    if (!Number.isSafeInteger(assistantMessageId) || assistantMessageId < 1) {
+      return res.status(400).json({ error: 'Invalid assistant message.' });
+    }
+    const feedback = await submitFeedback({
+      assistantMessageId,
+      userId: req.user.id,
+      rating: req.body.rating,
+      reason: req.body.reason,
+      comment: req.body.comment,
+    });
+    if (!feedback) return res.status(404).json({ error: 'Assistant message not found.' });
+    await logEvent('info', 'quality.feedback_submitted', 'Answer feedback was submitted.', {
+      assistantMessageId,
+      userId: req.user.id,
+      rating: feedback.rating,
+      reason: feedback.reason,
+    });
+    return res.json({ feedback });
+  } catch (error) {
+    if (/feedback|reason|comment/i.test(error.message)) {
+      return res.status(400).json({ error: error.message });
+    }
+    return next(error);
+  }
+});
+
 app.get('/api/usage', requireAdmin, async (req, res, next) => {
   try {
     res.json(await getUsageSummary(req.query.days));
   } catch (error) {
     next(error);
+  }
+});
+
+app.get('/api/admin/quality', requireAdmin, async (req, res, next) => {
+  try {
+    return res.json(await getQualityDashboard(req.query.limit));
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.patch('/api/admin/feedback/:id', requireAdmin, async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id < 1) {
+      return res.status(400).json({ error: 'Invalid feedback item.' });
+    }
+    const result = await reviewFeedback({
+      id,
+      action: req.body.action,
+      reviewerId: req.user.id,
+      correctedAnswer: req.body.correctedAnswer,
+      reviewerNotes: req.body.reviewerNotes,
+    });
+    if (!result) return res.status(404).json({ error: 'Feedback item not found.' });
+    await logEvent('info', 'quality.feedback_reviewed', 'An administrator reviewed answer feedback.', {
+      feedbackId: id,
+      actorUserId: req.user.id,
+      status: result.feedback.status,
+      evalCaseId: result.evalCase?.id || null,
+    });
+    return res.json(result);
+  } catch (error) {
+    if (/answer|notes|feedback/i.test(error.message)) {
+      return res.status(400).json({ error: error.message });
+    }
+    return next(error);
   }
 });
 
@@ -467,7 +536,9 @@ app.post('/api/chat', async (req, res, next) => {
       });
     }
 
-    await addMessage({ conversationId: conversation.id, role: 'user', content: question });
+    const userMessage = await addMessage({
+      conversationId: conversation.id, role: 'user', content: question,
+    });
     await logEvent('info', 'chat.started', 'Grounded answer generation started.', { conversationId: conversation.id });
 
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -507,15 +578,33 @@ app.post('/api/chat', async (req, res, next) => {
       kind: 'chat', model: responseModel, usage: responseUsage,
       conversationId: conversation.id, durationMs: latencyMs,
     });
-    await addMessage({
+    const assistantMessage = await addMessage({
       conversationId: conversation.id, role: 'assistant', content: answer,
       sources: publicSources, model: responseModel, usage, latencyMs,
+    });
+    await createAnswerRun({
+      assistantMessageId: assistantMessage.id,
+      userMessageId: userMessage.id,
+      conversationId: conversation.id,
+      userId: req.user.id,
+      question,
+      answer,
+      sources: publicSources,
+      model: responseModel,
+      latencyMs,
+      totalTokens: usage.totalTokens,
+    }).catch(async (error) => {
+      await logEvent('error', 'quality.answer_run_failed', 'The answer completed but its quality snapshot could not be saved.', {
+        assistantMessageId: assistantMessage.id,
+        conversationId: conversation.id,
+        error: sanitizeError(error),
+      });
     });
     await logEvent('info', 'chat.completed', 'Grounded answer generation completed.', {
       conversationId: conversation.id, totalTokens: usage.totalTokens, latencyMs,
     });
     res.write(`event: usage\ndata: ${JSON.stringify({ ...usage, latencyMs, model: responseModel })}\n\n`);
-    res.write('event: done\ndata: {}\n\n');
+    res.write(`event: done\ndata: ${JSON.stringify({ messageId: assistantMessage.id })}\n\n`);
     return res.end();
   } catch (error) {
     await logEvent('error', 'chat.failed', 'Answer generation failed.', {
