@@ -1,5 +1,6 @@
 const OpenAI = require('openai');
 const { config } = require('./config');
+const { responseLanguageInstruction } = require('./language');
 const { runtimeLog, sanitizeError } = require('./logger');
 
 let client;
@@ -175,6 +176,7 @@ async function streamGroundedAnswer({
       'Cite factual statements with bracketed source numbers such as [1] or [2].',
       'Never invent a citation, page, policy, visual label, connection, or fact.',
       'If no supplied source directly answers the current question, say that the knowledge base does not provide enough information; do not answer from conversation history or general knowledge.',
+      responseLanguageInstruction(question, history),
       'Use clear Markdown with short paragraphs and lists when helpful.',
       'When the user asks for a flowchart, process diagram, sequence diagram, or other diagram, include a valid Mermaid definition in a fenced mermaid code block.',
       'Keep Mermaid node labels concise, quote labels containing punctuation, and base every relationship on the supplied evidence.',

@@ -7,17 +7,22 @@ const {
   imageDataUrl, renderDocumentPage, savePageImage,
 } = require('./images');
 
-const VISUAL_INTENT = /\b(image|picture|photo|diagram|schematic|chart|graph|screenshot|screen|visual|wiring|flowchart|layout|figure|fig\.?|look like)\b|(?:ছবি|চিত্র|ডায়াগ্রাম|ডায়াগ্রাম|ওয়্যারিং|ওয়্যারিং|দেখাও)/iu;
+const VISUAL_INTENT = /\b(image|picture|photo|diagram|schematic|chart|graph|screenshot|screen|visual|wiring|flowchart|layout|figure|fig\.?|look like|chobi|chhobi|diagramta|chartta|dekhaw|dekhao|dekhau)\b|(?:ছবি|চিত্র|ডায়াগ্রাম|ডায়াগ্রাম|ওয়্যারিং|ওয়্যারিং|দেখাও|দেখান)/iu;
 const VISUAL_FOLLOWUP = /^(?:please\s+)?(?:show|display|open|view|see)(?:\s+me)?(?:\s+(?:the|that|this|it|same|previous|above))?(?:\s+(?:image|picture|photo|diagram|chart|screenshot|visual|wiring(?:\s+diagram)?|figure))?\s*[?.!]*$/iu;
-const SHORT_FOLLOWUP = /^(?:yes|yeah|yep|sure|okay|ok|please|go ahead|do it|continue|more|explain more|tell me more|what about that|and that|same one)\s*[?.!]*$/iu;
-const REFERENTIAL_FOLLOWUP = /^(?:what|how|why|when|where|can you|could you|please)?\s*(?:about\s+)?(?:it|that|this|those|these|the same|the previous|the above)\b/iu;
+const BANGLA_VISUAL_FOLLOWUP = /^(?:(?:আমাকে\s+)?(?:ছবি|চিত্র|ডায়াগ্রাম|ডায়াগ্রাম|চার্ট|স্ক্রিনশট)(?:টা|টি)?\s*)?(?:দেখাও|দেখান|খুলে\s+দেখাও)\s*[?.!।]*$/iu;
+const BANGLISH_VISUAL_FOLLOWUP = /^(?:(?:amake\s+)?(?:chobi|chhobi|diagram|chart|screenshot)(?:\s*(?:ta|ti))?\s*)?(?:dekhaw|dekhao|dekhau|show\s+koro|show\s+korun)\s*[?.!]*$/iu;
+const SHORT_FOLLOWUP = /^(?:yes|yeah|yep|sure|okay|ok|please|go ahead|do it|continue|more|explain more|tell me more|what about that|and that|same one|acha|accha|ji|ha|hya|thik ache|aro|bujhiye bolen|হ্যাঁ|হ্যা|জি|আচ্ছা|ঠিক আছে|আরও|ব্যাখ্যা করো|ব্যাখ্যা করুন)\s*[?.!।]*$/iu;
+const REFERENTIAL_FOLLOWUP = /^(?:(?:what|how|why|when|where|can you|could you|please)\s*(?:about\s+)?)?(?:it|that|this|those|these|the same|the previous|the above)\b|^(?:(?:eta|eita|oita|seta|এটা|এইটা|ওটা|সেটা)(?:\s+(?:niye|নিয়ে|নিয়ে))?)/iu;
 
 function isVisualIntent(question) {
   return VISUAL_INTENT.test(String(question || ''));
 }
 
 function isVisualFollowup(question) {
-  return VISUAL_FOLLOWUP.test(String(question || '').trim());
+  const clean = String(question || '').trim();
+  return VISUAL_FOLLOWUP.test(clean)
+    || BANGLA_VISUAL_FOLLOWUP.test(clean)
+    || BANGLISH_VISUAL_FOLLOWUP.test(clean);
 }
 
 function isContextDependentFollowup(question) {

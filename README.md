@@ -14,6 +14,7 @@ The name reflects the product’s purpose: **Cite** for grounded, traceable evid
 - Render relevant PDF pages and analyze them with a vision-capable OpenAI model.
 - Search text and vision descriptions with PostgreSQL and pgvector.
 - Stream grounded answers with numbered page citations.
+- Answer naturally in English, Bangla script, or Banglish to match the user’s question.
 - Render generated Mermaid flowcharts, sequence diagrams, and other supported diagrams inline.
 - Display cited page images inline with an expandable document viewer.
 - Preserve conversation history, citations, usage metrics, and application events.
@@ -262,6 +263,8 @@ Indexing time depends on PDF length, visual-page count, OpenAI rate limits, and 
 
 Enter a question in the composer. CiteCanvas retrieves the strongest evidence and streams a response with numbered citations. Normal text questions use text evidence without attaching page images; explicit questions about a diagram, screenshot, chart, image, or page can invoke visual retrieval and show the relevant page evidence.
 
+Language follows the current question: Bangla script receives a Bangla-script answer, while Romanized Bengali receives a Banglish answer. Short confirmations such as “okay” inherit the preceding user language. Exact product names, commands, document labels, and citation numbers remain unchanged for accuracy.
+
 Useful question styles include:
 
 - “How should this GPS device be wired on a motorcycle?”
@@ -269,6 +272,8 @@ Useful question styles include:
 - “Summarize the procedure on pages related to installation.”
 - “What warnings or requirements are shown in the screenshots?”
 - “Turn this installation procedure into a Mermaid flowchart.”
+- “এই ডিভাইসটি কীভাবে ইনস্টল করতে হবে?”
+- “GPS device ta kivabe install korbo?”
 
 Short visual follow-ups such as “show image” reuse the preceding answer’s visual sources, preventing an unrelated semantic search.
 

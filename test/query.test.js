@@ -100,3 +100,10 @@ test('ambiguous text terms do not trigger visual retrieval', () => {
   assert.equal(isVisualIntent('Show the wiring diagram'), true);
   assert.equal(isVisualIntent('What does the dashboard look like?'), true);
 });
+
+test('Bangla and Banglish visual requests are recognized', () => {
+  assert.equal(isVisualIntent('ওয়্যারিং ডায়াগ্রামটি দেখান'), true);
+  assert.equal(isVisualFollowup('ছবিটা দেখাও'), true);
+  assert.equal(isVisualIntent('wiring diagramta dekhao'), true);
+  assert.equal(isVisualFollowup('chobi ta dekhaw'), true);
+});
