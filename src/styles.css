@@ -88,12 +88,16 @@
 
   .history-head { @apply items-center; }
   .mini-new-chat { @apply grid size-8 cursor-pointer place-items-center rounded-lg border border-slate-200 bg-white text-lg leading-none text-brand-600 shadow-sm transition hover:border-brand-500/30 hover:bg-brand-100; }
-  .history-list { @apply mt-0; }
-  .history-card { @apply grid cursor-pointer grid-cols-[minmax(0,1fr)_24px] gap-2 rounded-xl border border-transparent bg-slate-50/80 px-3 py-2.5 transition hover:border-brand-500/20 hover:bg-brand-100/40; }
-  .history-card.active { @apply border-brand-500/25 bg-brand-100/60; }
-  .history-card strong, .history-card span { @apply block overflow-hidden text-ellipsis whitespace-nowrap; }
-  .history-card strong { @apply text-[11px] font-bold; }
-  .history-card span { @apply mt-0.5 text-[9px] text-ink-500; }
+  .history-list { @apply mt-0 gap-2.5 pb-2; }
+  .history-card { @apply grid cursor-pointer grid-cols-[minmax(0,1fr)_28px] items-start gap-2 rounded-2xl border border-slate-200/80 bg-white px-3.5 py-3 shadow-sm transition hover:-translate-y-0.5 hover:border-brand-500/30 hover:shadow-md; }
+  .history-card.active { @apply border-brand-500/35 bg-gradient-to-br from-brand-100/80 to-white ring-2 ring-brand-100; }
+  .history-content { @apply min-w-0; }
+  .history-title { @apply block overflow-hidden text-ellipsis whitespace-nowrap text-[13px] font-bold leading-5 tracking-[-.01em] text-ink-950; }
+  .history-meta { @apply mt-1.5 flex items-center justify-between gap-2 text-[10px] font-medium text-slate-400; }
+  .history-meta span, .history-meta time { @apply block overflow-hidden text-ellipsis whitespace-nowrap; }
+  .history-card.active .history-title { @apply text-brand-700; }
+  .history-card.active .history-meta { @apply text-brand-600/70; }
+  .delete-history { @apply mt-0.5 size-7 opacity-40 hover:opacity-100 focus-visible:opacity-100; }
 
   .sidebar-foot { @apply mt-auto flex items-center gap-2.5 border-t border-slate-200/70 px-1 pt-4; }
   .status-dot { @apply size-2 rounded-full bg-amber-500 ring-4 ring-amber-100; }

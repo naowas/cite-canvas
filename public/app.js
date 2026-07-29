@@ -355,7 +355,13 @@ function renderConversations() {
   }
   elements.historyList.innerHTML = state.conversations.map((chat) => `
     <article class="history-card ${chat.id === state.activeConversationId ? 'active' : ''}" data-conversation="${chat.id}">
-      <div><strong>${escapeHtml(chat.title)}</strong><span>${chat.message_count} messages · ${relativeTime(chat.updated_at)}</span></div>
+      <div class="history-content">
+        <strong class="history-title">${escapeHtml(chat.title)}</strong>
+        <div class="history-meta">
+          <span>${chat.message_count} ${Number(chat.message_count) === 1 ? 'message' : 'messages'}</span>
+          <time datetime="${escapeHtml(chat.updated_at)}">${relativeTime(chat.updated_at)}</time>
+        </div>
+      </div>
       <button class="delete-history" data-delete-conversation="${chat.id}" aria-label="Delete conversation">
         <svg viewBox="0 0 24 24"><path d="M4 7h16m-10 4v6m4-6v6M9 7l1-3h4l1 3m-9 0 1 14h10l1-14"/></svg>
       </button>
