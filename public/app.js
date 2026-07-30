@@ -987,7 +987,6 @@ elements.questionInput.addEventListener('input', () => {
   elements.questionInput.style.height = `${elements.questionInput.scrollHeight}px`;
 });
 
-document.querySelectorAll('[data-question]').forEach((button) => button.addEventListener('click', () => askQuestion(button.dataset.question)));
 document.querySelector('#newChatButton').addEventListener('click', newChat);
 document.querySelector('#sidebarNewChat').addEventListener('click', newChat);
 document.querySelector('#activityButton').addEventListener('click', openActivity);
