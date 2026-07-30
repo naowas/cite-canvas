@@ -47,6 +47,9 @@ const config = {
   imageNeighborPages: intFromEnv('PDF_IMAGE_NEIGHBOR_PAGES', 1),
   maxAnswerImages: intFromEnv('MAX_ANSWER_IMAGES', 3),
   visualIndexVersion: intFromEnv('VISUAL_INDEX_VERSION', 2),
+  tokenCacheEnabled: boolFromEnv('TOKEN_CACHE_ENABLED', true),
+  embeddingCacheDays: Math.max(1, intFromEnv('EMBEDDING_CACHE_DAYS', 30)),
+  answerCacheHours: Math.max(1, intFromEnv('ANSWER_CACHE_HOURS', 168)),
   requestLogging: boolFromEnv('REQUEST_LOGGING', true),
 };
 

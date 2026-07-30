@@ -165,6 +165,15 @@
           <div class="section-title"><h3>Usage by model</h3><span>30 days</span></div>
           <div class="model-usage" id="modelUsage"></div>
         </section>
+        <section class="usage-section">
+          <div class="section-title"><h3>Token cache</h3><span>Last 30 days</span></div>
+          <div class="cache-grid">
+            <article><span>Prompt cache</span><strong id="promptCacheRate">0%</strong><small id="promptCacheTokens">0 tokens reused</small></article>
+            <article><span>Answer cache</span><strong id="answerCacheRate">0%</strong><small id="answerCacheHits">0 hits</small></article>
+            <article><span>Embedding cache</span><strong id="embeddingCacheRate">0%</strong><small id="embeddingCacheHits">0 hits</small></article>
+            <article><span>Estimated avoided</span><strong id="cacheTokensSaved">0</strong><small>API tokens</small></article>
+          </div>
+        </section>
       </section>
 
       <section class="admin-panel" data-admin-panel="quality">

@@ -1,8 +1,14 @@
 const { randomUUID } = require('node:crypto');
 const { pool } = require('./db');
 const { config } = require('./config');
-const { embedTexts, streamGroundedAnswer } = require('./openai');
-const { logEvent, recordUsage } = require('./observability');
+const {
+  embedTexts, selectAnswerImages, streamGroundedAnswer,
+} = require('./openai');
+const {
+  answerCacheKey, getCachedAnswer, getCachedEmbedding, setCachedEmbedding,
+} = require('./cache');
+const { detectCurrentLanguage } = require('./language');
+const { logEvent, recordCacheEvent, recordUsage } = require('./observability');
 const {
   imageDataUrl, renderDocumentPage, savePageImage,
 } = require('./images');
@@ -337,15 +343,61 @@ async function retrieveSources(question, conversationId = null, history = []) {
 
   const retrievalQuestion = contextualizeQuestion(question, history);
   const lexicalQuery = lexicalSearchText(retrievalQuestion);
-  const embeddingResult = await embedTexts([retrievalQuestion]);
-  const [embedding] = embeddingResult.embeddings;
-  await recordUsage({
-    kind: 'embedding',
-    model: config.embeddingModel,
-    usage: embeddingResult.usage,
-    conversationId,
-    durationMs: embeddingResult.durationMs,
-  });
+  const embeddingCacheText = String(retrievalQuestion)
+    .normalize('NFKC').replace(/\s+/gu, ' ').trim().toLocaleLowerCase('en-US');
+  let embedding;
+  let cachedEmbedding = null;
+  if (config.tokenCacheEnabled) {
+    cachedEmbedding = await getCachedEmbedding({
+      model: config.embeddingModel,
+      queryText: embeddingCacheText,
+    }).catch(async (error) => {
+      await logEvent('warning', 'cache.embedding_read_failed', 'Embedding cache lookup failed; using the API.', {
+        error: String(error.message || error).slice(0, 500),
+      });
+      return null;
+    });
+  }
+  if (cachedEmbedding) {
+    embedding = cachedEmbedding.embedding;
+    await recordCacheEvent({
+      kind: 'embedding',
+      hit: true,
+      model: config.embeddingModel,
+      conversationId,
+      savedInputTokens: cachedEmbedding.inputTokens,
+    }).catch(() => {});
+  } else {
+    const embeddingResult = await embedTexts([retrievalQuestion]);
+    [embedding] = embeddingResult.embeddings;
+    const embeddingUsage = await recordUsage({
+      kind: 'embedding',
+      model: config.embeddingModel,
+      usage: embeddingResult.usage,
+      conversationId,
+      durationMs: embeddingResult.durationMs,
+    });
+    if (config.tokenCacheEnabled) {
+      await Promise.all([
+        setCachedEmbedding({
+          model: config.embeddingModel,
+          queryText: embeddingCacheText,
+          embedding,
+          inputTokens: embeddingUsage.inputTokens,
+        }).catch(async (error) => {
+          await logEvent('warning', 'cache.embedding_write_failed', 'Embedding cache could not be updated.', {
+            error: String(error.message || error).slice(0, 500),
+          });
+        }),
+        recordCacheEvent({
+          kind: 'embedding',
+          hit: false,
+          model: config.embeddingModel,
+          conversationId,
+        }).catch(() => {}),
+      ]);
+    }
+  }
 
   const vector = `[${embedding.join(',')}]`;
   const candidateLimit = Math.max(
@@ -436,10 +488,49 @@ async function prepareAnswer(question, history, conversationId = null) {
     .slice(0, config.retrievalLimit);
   if (visualIntent) sources = await ensureVisualSourceImages(sources);
   if (sources.length === 0) return { sources, stream: null };
+  const answerModel = visualIntent && selectAnswerImages(sources, true).length > 0
+    ? config.visionModel
+    : config.chatModel;
+  const language = detectCurrentLanguage(cleanQuestion);
+  const cacheQuestion = cleanQuestion.toLocaleLowerCase('en-US');
+  const cacheKey = config.tokenCacheEnabled && !isContextDependentFollowup(cleanQuestion)
+    ? answerCacheKey({
+      normalizedQuestion: cacheQuestion,
+      language,
+      sources,
+      model: answerModel,
+      visualIntent,
+    })
+    : null;
+  let cachedAnswer = null;
+  if (cacheKey) {
+    cachedAnswer = await getCachedAnswer(cacheKey).catch(async (error) => {
+      await logEvent('warning', 'cache.answer_read_failed', 'Answer cache lookup failed; generating a new answer.', {
+        error: String(error.message || error).slice(0, 500),
+      });
+      return null;
+    });
+    await recordCacheEvent({
+      kind: 'answer',
+      hit: Boolean(cachedAnswer),
+      model: answerModel,
+      conversationId,
+      savedInputTokens: cachedAnswer?.input_tokens,
+      savedOutputTokens: cachedAnswer?.output_tokens,
+    }).catch(() => {});
+  }
   return {
     sources,
-    stream: await streamGroundedAnswer({
-      question: cleanQuestion, history, sources, visualIntent,
+    answerModel,
+    cacheKey,
+    cacheQuestion,
+    cacheLanguage: language,
+    cachedAnswer: cachedAnswer?.answer || null,
+    stream: cachedAnswer ? null : await streamGroundedAnswer({
+      question: cleanQuestion,
+      history: cacheKey ? [] : history,
+      sources,
+      visualIntent,
     }),
   };
 }

@@ -247,6 +247,10 @@
   .usage-grid article { @apply rounded-xl border border-slate-200 bg-white p-3.5; }
   .usage-grid span, .usage-grid small { @apply block text-[9px] text-ink-500; }
   .usage-grid strong { @apply my-1 block text-xl font-extrabold tracking-tight; }
+  .cache-grid { @apply grid grid-cols-2 gap-2.5; }
+  .cache-grid article { @apply rounded-xl border border-slate-200 bg-white p-3.5; }
+  .cache-grid span, .cache-grid small { @apply block text-[9px] text-ink-500; }
+  .cache-grid strong { @apply my-1 block text-lg font-extrabold tracking-tight text-brand-700; }
   .usage-section { @apply mt-6; }
   .section-title { @apply mb-2.5 flex items-center justify-between; }
   .section-title h3 { @apply m-0 text-xs font-bold; }

@@ -8,13 +8,14 @@ test('normalizeUsage supports Responses API token details', () => {
     input_tokens: 120,
     output_tokens: 30,
     total_tokens: 150,
-    input_tokens_details: { cached_tokens: 20 },
+    input_tokens_details: { cached_tokens: 20, cache_write_tokens: 15 },
     output_tokens_details: { reasoning_tokens: 10 },
   }), {
     inputTokens: 120,
     outputTokens: 30,
     totalTokens: 150,
     cachedTokens: 20,
+    cacheWriteTokens: 15,
     reasoningTokens: 10,
   });
 });

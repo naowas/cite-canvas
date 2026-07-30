@@ -363,6 +363,9 @@ Authentication schema changes are additive. They create `auth_users` and `auth_s
 | `MIN_SIMILARITY` | `0.25` | Minimum cosine-similarity threshold |
 | `MAX_ANSWER_IMAGES` | `3` | Maximum retrieved page images sent per answer |
 | `REQUEST_LOGGING` | `true` | Emit one structured completion log for every API request |
+| `TOKEN_CACHE_ENABLED` | `true` | Enable PostgreSQL embedding and grounded-answer caches |
+| `EMBEDDING_CACHE_DAYS` | `30` | Sliding lifetime for identical retrieval-query embeddings |
+| `ANSWER_CACHE_HOURS` | `168` | Sliding lifetime for reusable grounded answers |
 
 ### PDF and visual indexing
 
@@ -382,6 +385,20 @@ Authentication schema changes are additive. They create `auth_users` and `auth_s
 Use `PDF_IMAGE_MODE=auto` for normal operation. Use `all` with `PDF_MAX_IMAGE_PAGES=0` when every PDF page must receive vision analysis and the additional cost is acceptable.
 
 Changing to an embedding model with a different vector dimension requires a database schema migration and full document re-index.
+
+### Token caching
+
+CiteCanvas uses three complementary cache layers:
+
+- OpenAI Prompt Caching is enabled automatically. The answer request keeps document excerpts and page images before conversation-specific text and uses a versioned `prompt_cache_key`, increasing reuse when questions retrieve the same sources.
+- PostgreSQL reuses embeddings for identical normalized retrieval queries, avoiding another embedding API request.
+- PostgreSQL reuses complete answers only for standalone questions. Context-dependent follow-ups are never answer-cached.
+
+Answer cache keys include the normalized question, response language, ordered source chunk IDs, source-content hashes, image IDs, answer model, prompt version, and retrieval version. Updating source content, changing models, or bumping prompt/retrieval versions therefore creates a new key instead of returning stale content. Cache expiration is sliding, and expired entries are removed during startup.
+
+Deleting or reindexing a document immediately removes cached answers that referenced that document. These cache tables are additive: enabling them does not modify or rebuild existing documents, chunks, embeddings, images, conversations, or messages.
+
+Administrators can monitor prompt-token reuse, answer and embedding hit rates, and estimated avoided tokens in **Admin → Overview**. OpenAI cached tokens still appear in input-token totals and rate limits; the application-level embedding and answer caches are what eliminate API calls entirely.
 
 ## Data and deletion
 
@@ -406,6 +423,9 @@ For production, place the complete `data/` directory on persistent storage, conf
 | `rag_message_feedback` | One user rating per assistant answer plus review state and notes |
 | `rag_eval_cases` | Administrator-approved questions, expected answers, expected pages, and language |
 | `rag_eval_runs` | Versioned baseline/live evaluation results and component scores |
+| `rag_embedding_cache` | Expiring retrieval-query embeddings keyed by model and normalized query |
+| `rag_answer_cache` | Expiring grounded answers keyed by question, sources, model, and versions |
+| `rag_cache_events` | Cache hit/miss history and estimated avoided tokens |
 | `rag_usage_events` | Chat, embedding, and vision usage measurements |
 | `rag_app_logs` | Privacy-conscious operational events and metadata |
 | `auth_users` | User identity, role, password hash, and enabled/disabled state |

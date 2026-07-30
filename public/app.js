@@ -682,6 +682,17 @@ function renderUsage(usage) {
   document.querySelector('#usageOutput').textContent = numberFormatter.format(totals.output_tokens || 0);
   document.querySelector('#usageCached').textContent = `${numberFormatter.format(totals.cached_tokens || 0)} cached`;
   document.querySelector('#usageLatency').textContent = `${numberFormatter.format(totals.average_duration_ms || 0)} ms average`;
+  const promptCached = Number(totals.cached_tokens) || 0;
+  const inputTokens = Number(totals.input_tokens) || 0;
+  const answerCache = usage.cache?.answer || {};
+  const embeddingCache = usage.cache?.embedding || {};
+  document.querySelector('#promptCacheRate').textContent = `${inputTokens ? Math.round(promptCached / inputTokens * 100) : 0}%`;
+  document.querySelector('#promptCacheTokens').textContent = `${numberFormatter.format(promptCached)} tokens reused`;
+  document.querySelector('#answerCacheRate').textContent = `${Math.round(Number(answerCache.hitRate || 0) * 100)}%`;
+  document.querySelector('#answerCacheHits').textContent = `${numberFormatter.format(answerCache.hits || 0)} hits`;
+  document.querySelector('#embeddingCacheRate').textContent = `${Math.round(Number(embeddingCache.hitRate || 0) * 100)}%`;
+  document.querySelector('#embeddingCacheHits').textContent = `${numberFormatter.format(embeddingCache.hits || 0)} hits`;
+  document.querySelector('#cacheTokensSaved').textContent = numberFormatter.format(usage.cache?.savedTokens || 0);
 
   const maxTokens = Math.max(1, ...usage.byKind.map((item) => Number(item.total_tokens)));
   document.querySelector('#modelUsage').innerHTML = usage.byKind.length ? usage.byKind.map((item) => `

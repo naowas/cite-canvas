@@ -1,9 +1,19 @@
+const { createHash } = require('node:crypto');
 const OpenAI = require('openai');
 const { config } = require('./config');
 const { responseLanguageInstruction } = require('./language');
 const { runtimeLog, sanitizeError } = require('./logger');
+const { PROMPT_VERSION, RETRIEVAL_VERSION } = require('./versions');
 
 let client;
+
+function promptCacheKey(model) {
+  const versionHash = createHash('sha256')
+    .update(`${PROMPT_VERSION}:${RETRIEVAL_VERSION}:${model}`)
+    .digest('hex')
+    .slice(0, 32);
+  return `citecanvas:${versionHash}`;
+}
 
 function getClient() {
   if (!process.env.OPENAI_API_KEY) {
@@ -141,9 +151,12 @@ async function streamGroundedAnswer({
 
   const inputContent = [{
     type: 'input_text',
-    text: `${recentHistory ? `Recent conversation:\n${recentHistory}\n\n` : ''}Document excerpts:\n${context}\n\nQuestion: ${question}`,
+    text: `Document excerpts:\n${context}`,
   }];
   const visualSources = selectAnswerImages(sources, visualIntent);
+  const answerModel = visualIntent && visualSources.length > 0
+    ? config.visionModel
+    : config.chatModel;
   visualSources.forEach((source) => {
     const sourceNumber = sources.indexOf(source) + 1;
     inputContent.push({
@@ -154,18 +167,24 @@ async function streamGroundedAnswer({
       type: 'input_image',
       image_url: source.image_data_url,
       detail: imageDetailForModel(
-        visualIntent ? config.visionModel : config.chatModel,
+        answerModel,
         visualIntent ? config.visionImageDetail : config.imageDetail,
       ),
     });
   });
+  inputContent.push({
+    type: 'input_text',
+    text: [
+      recentHistory ? `Recent conversation:\n${recentHistory}` : null,
+      `Response language requirement: ${responseLanguageInstruction(question, history)}`,
+      `Current question: ${question}`,
+    ].filter(Boolean).join('\n\n'),
+  });
 
-  const answerModel = visualIntent && visualSources.length > 0
-    ? config.visionModel
-    : config.chatModel;
   return withRetry(() => getClient().responses.create({
     model: answerModel,
     stream: true,
+    prompt_cache_key: promptCacheKey(answerModel),
     instructions: [
       'You are CiteCanvas, a precise multimodal knowledge-base assistant.',
       'Answer the CURRENT QUESTION using only the supplied document sources and page images.',
@@ -176,7 +195,6 @@ async function streamGroundedAnswer({
       'Cite factual statements with bracketed source numbers such as [1] or [2].',
       'Never invent a citation, page, policy, visual label, connection, or fact.',
       'If no supplied source directly answers the current question, say that the knowledge base does not provide enough information; do not answer from conversation history or general knowledge.',
-      responseLanguageInstruction(question, history),
       'Use clear Markdown with short paragraphs and lists when helpful.',
       'When the user asks for a flowchart, process diagram, sequence diagram, or other diagram, include a valid Mermaid definition in a fenced mermaid code block.',
       'Keep Mermaid node labels concise, quote labels containing punctuation, and base every relationship on the supplied evidence.',
@@ -187,5 +205,6 @@ async function streamGroundedAnswer({
 }
 
 module.exports = {
-  describePageImage, embedTexts, imageDetailForModel, selectAnswerImages, streamGroundedAnswer,
+  describePageImage, embedTexts, imageDetailForModel, promptCacheKey,
+  selectAnswerImages, streamGroundedAnswer,
 };

@@ -31,6 +31,7 @@ const {
 const {
   createAnswerRun, getQualityDashboard, reviewFeedback, submitFeedback,
 } = require('./quality');
+const { invalidateAnswerCacheForDocument, setCachedAnswer } = require('./cache');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -394,6 +395,7 @@ app.post('/api/documents', requireAdmin, upload.single('file'), async (req, res,
         const storagePath = await saveDocumentFile(existing.id, req.file.path);
         savedDocumentId = existing.id;
         await unlink(req.file.path).catch(() => {});
+        await invalidateAnswerCacheForDocument(existing.id);
         await pool.query('DELETE FROM rag_chunks WHERE document_id = $1', [existing.id]);
         await pool.query('DELETE FROM rag_images WHERE document_id = $1', [existing.id]);
         await removeDocumentImages(existing.id).catch(() => {});
@@ -469,6 +471,7 @@ app.post('/api/documents/:id/reindex', requireAdmin, async (req, res, next) => {
       return res.status(409).json({ error: 'Document indexing is already in progress.' });
     }
 
+    await invalidateAnswerCacheForDocument(document.id);
     await pool.query('DELETE FROM rag_chunks WHERE document_id = $1', [document.id]);
     await pool.query('DELETE FROM rag_images WHERE document_id = $1', [document.id]);
     await removeDocumentImages(document.id).catch(() => {});
@@ -491,6 +494,7 @@ app.post('/api/documents/:id/reindex', requireAdmin, async (req, res, next) => {
 
 app.delete('/api/documents/:id', requireAdmin, async (req, res, next) => {
   try {
+    await invalidateAnswerCacheForDocument(req.params.id);
     const { rowCount } = await pool.query('DELETE FROM rag_documents WHERE id = $1', [req.params.id]);
     if (!rowCount) return res.status(404).json({ error: 'Document not found.' });
     await removeDocumentImages(req.params.id).catch(async (error) => {
@@ -529,7 +533,7 @@ app.post('/api/chat', async (req, res, next) => {
     }
     const history = await getRecentHistory(conversation.id);
     const result = await prepareAnswer(question, history, conversation.id);
-    if (!result.stream) {
+    if (!result.stream && !result.cachedAnswer) {
       if (createdConversation) await deleteConversation(conversation.id, req.user.id);
       return res.status(409).json({
         error: 'I could not find relevant information in the ready documents. Try another question or update the knowledge base.',
@@ -560,28 +564,64 @@ app.post('/api/chat', async (req, res, next) => {
     res.write(`event: conversation\ndata: ${JSON.stringify({ id: conversation.id, title: conversation.title })}\n\n`);
     res.write(`event: sources\ndata: ${JSON.stringify(publicSources)}\n\n`);
 
-    let answer = '';
+    const answerCacheHit = Boolean(result.cachedAnswer);
+    let answer = result.cachedAnswer || '';
     let responseUsage = {};
-    let responseModel = config.chatModel;
-    for await (const event of result.stream) {
-      if (event.type === 'response.output_text.delta') {
-        answer += event.delta;
-        res.write(`event: delta\ndata: ${JSON.stringify({ text: event.delta })}\n\n`);
-      }
-      if (event.type === 'response.completed') {
-        responseUsage = event.response?.usage || {};
-        responseModel = event.response?.model || config.chatModel;
+    let responseModel = result.answerModel || config.chatModel;
+    if (answerCacheHit) {
+      res.write(`event: delta\ndata: ${JSON.stringify({ text: answer })}\n\n`);
+      await logEvent('info', 'chat.answer_cache_hit', 'A grounded answer was served from the answer cache.', {
+        conversationId: conversation.id,
+        model: responseModel,
+      });
+    } else {
+      for await (const event of result.stream) {
+        if (event.type === 'response.output_text.delta') {
+          answer += event.delta;
+          res.write(`event: delta\ndata: ${JSON.stringify({ text: event.delta })}\n\n`);
+        }
+        if (event.type === 'response.completed') {
+          responseUsage = event.response?.usage || {};
+          responseModel = event.response?.model || result.answerModel || config.chatModel;
+        }
       }
     }
     const latencyMs = Date.now() - startedAt;
-    const usage = await recordUsage({
-      kind: 'chat', model: responseModel, usage: responseUsage,
-      conversationId: conversation.id, durationMs: latencyMs,
-    });
+    const usage = answerCacheHit
+      ? {
+        inputTokens: 0,
+        outputTokens: 0,
+        totalTokens: 0,
+        cachedTokens: 0,
+        cacheWriteTokens: 0,
+        reasoningTokens: 0,
+        cacheHit: true,
+      }
+      : await recordUsage({
+        kind: 'chat', model: responseModel, usage: responseUsage,
+        conversationId: conversation.id, durationMs: latencyMs,
+      });
     const assistantMessage = await addMessage({
       conversationId: conversation.id, role: 'assistant', content: answer,
       sources: publicSources, model: responseModel, usage, latencyMs,
     });
+    if (!answerCacheHit && result.cacheKey) {
+      await setCachedAnswer({
+        cacheKey: result.cacheKey,
+        normalizedQuestion: result.cacheQuestion,
+        language: result.cacheLanguage,
+        answer,
+        sources: result.sources,
+        model: responseModel,
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+      }).catch(async (error) => {
+        await logEvent('warning', 'cache.answer_write_failed', 'The answer completed but could not be cached.', {
+          conversationId: conversation.id,
+          error: sanitizeError(error),
+        });
+      });
+    }
     await createAnswerRun({
       assistantMessageId: assistantMessage.id,
       userMessageId: userMessage.id,
@@ -601,7 +641,7 @@ app.post('/api/chat', async (req, res, next) => {
       });
     });
     await logEvent('info', 'chat.completed', 'Grounded answer generation completed.', {
-      conversationId: conversation.id, totalTokens: usage.totalTokens, latencyMs,
+      conversationId: conversation.id, totalTokens: usage.totalTokens, latencyMs, answerCacheHit,
     });
     res.write(`event: usage\ndata: ${JSON.stringify({ ...usage, latencyMs, model: responseModel })}\n\n`);
     res.write(`event: done\ndata: ${JSON.stringify({ messageId: assistantMessage.id })}\n\n`);

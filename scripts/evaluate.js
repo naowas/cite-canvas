@@ -46,7 +46,7 @@ async function main() {
     let sources = testCase.baseline_sources || [];
     if (live) {
       const result = await prepareAnswer(testCase.question, [], null);
-      answer = result.stream ? await consumeStream(result.stream) : '';
+      answer = result.cachedAnswer || (result.stream ? await consumeStream(result.stream) : '');
       sources = publicSources(result.sources);
     }
     const scores = scoreEvaluationCase(testCase, { answer, sources });

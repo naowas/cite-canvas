@@ -220,6 +220,53 @@ async function initDb() {
     )
   `);
 
+    phase = 'cache_schema';
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS rag_embedding_cache (
+      cache_key CHAR(64) PRIMARY KEY,
+      model TEXT NOT NULL,
+      query_text TEXT NOT NULL,
+      embedding VECTOR(1536) NOT NULL,
+      input_tokens INTEGER NOT NULL DEFAULT 0,
+      hit_count BIGINT NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      last_used_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      expires_at TIMESTAMPTZ NOT NULL
+    )
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS rag_answer_cache (
+      cache_key CHAR(64) PRIMARY KEY,
+      normalized_question TEXT NOT NULL,
+      language TEXT NOT NULL,
+      answer TEXT NOT NULL,
+      source_signature JSONB NOT NULL,
+      model TEXT NOT NULL,
+      prompt_version TEXT NOT NULL,
+      retrieval_version TEXT NOT NULL,
+      input_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,
+      hit_count BIGINT NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      last_used_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      expires_at TIMESTAMPTZ NOT NULL
+    )
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS rag_cache_events (
+      id BIGSERIAL PRIMARY KEY,
+      kind TEXT NOT NULL CHECK (kind IN ('embedding', 'answer')),
+      hit BOOLEAN NOT NULL,
+      model TEXT NOT NULL,
+      saved_input_tokens INTEGER NOT NULL DEFAULT 0,
+      saved_output_tokens INTEGER NOT NULL DEFAULT 0,
+      conversation_id UUID REFERENCES rag_conversations(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
     phase = 'usage_and_logs_schema';
   await pool.query(`
     CREATE TABLE IF NOT EXISTS rag_usage_events (
@@ -232,11 +279,13 @@ async function initDb() {
       output_tokens INTEGER NOT NULL DEFAULT 0,
       total_tokens INTEGER NOT NULL DEFAULT 0,
       cached_tokens INTEGER NOT NULL DEFAULT 0,
+      cache_write_tokens INTEGER NOT NULL DEFAULT 0,
       reasoning_tokens INTEGER NOT NULL DEFAULT 0,
       duration_ms INTEGER,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
+  await pool.query(`ALTER TABLE rag_usage_events ADD COLUMN IF NOT EXISTS cache_write_tokens INTEGER NOT NULL DEFAULT 0`);
   await pool.query(`ALTER TABLE rag_usage_events DROP CONSTRAINT IF EXISTS rag_usage_events_kind_check`);
   await pool.query(`
     ALTER TABLE rag_usage_events ADD CONSTRAINT rag_usage_events_kind_check
@@ -273,12 +322,17 @@ async function initDb() {
   await pool.query(`CREATE INDEX IF NOT EXISTS rag_feedback_status_idx ON rag_message_feedback (status, created_at)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS rag_eval_cases_active_idx ON rag_eval_cases (active, created_at DESC)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS rag_eval_runs_created_idx ON rag_eval_runs (created_at DESC)`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS rag_embedding_cache_expiry_idx ON rag_embedding_cache (expires_at)`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS rag_answer_cache_expiry_idx ON rag_answer_cache (expires_at)`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS rag_cache_events_created_idx ON rag_cache_events (created_at DESC, kind)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS auth_sessions_user_idx ON auth_sessions (user_id, expires_at)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS rag_conversations_user_idx ON rag_conversations (user_id, updated_at DESC)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS rag_usage_created_idx ON rag_usage_events (created_at DESC)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS rag_logs_created_idx ON rag_app_logs (created_at DESC)`);
 
     phase = 'interrupted_ingestion_cleanup';
+  await pool.query('DELETE FROM rag_embedding_cache WHERE expires_at <= NOW()');
+  await pool.query('DELETE FROM rag_answer_cache WHERE expires_at <= NOW()');
   await pool.query(`
     UPDATE rag_documents
     SET status = 'failed',
