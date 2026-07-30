@@ -26,6 +26,16 @@
 }
 
 @layer components {
+  .startup-screen { @apply fixed inset-0 z-[70] grid min-h-full place-items-center bg-[radial-gradient(circle_at_top_left,_#eeebff,_transparent_42%),linear-gradient(145deg,_#f8f9fc,_#eef0f7)] p-5; }
+  .startup-card { @apply flex min-w-[260px] flex-col items-center rounded-3xl border border-white/80 bg-white/95 px-8 py-9 text-center shadow-2xl shadow-slate-900/10 backdrop-blur-xl; }
+  .startup-card img { @apply size-14 drop-shadow-lg; }
+  .startup-card strong { @apply mt-4 text-base font-extrabold tracking-tight; }
+  .startup-card span { @apply mt-1 text-xs text-ink-500; }
+  .startup-spinner { @apply mt-5 size-6 rounded-full border-2 border-brand-100 border-t-brand-600 [animation:spin_.8s_linear_infinite]; }
+  .startup-card.error .startup-spinner { @apply hidden; }
+  .startup-card.error span { @apply max-w-72 text-rose-600; }
+  .startup-card button { @apply mt-5 cursor-pointer rounded-xl border-0 bg-brand-600 px-4 py-2 text-xs font-bold text-white shadow-lg shadow-brand-500/20 hover:bg-brand-700; }
+
   .auth-gate { @apply grid min-h-full place-items-center bg-[radial-gradient(circle_at_top_left,_#eeebff,_transparent_42%),linear-gradient(145deg,_#f8f9fc,_#eef0f7)] p-5; }
   .auth-card { @apply w-[min(440px,100%)] rounded-3xl border border-white/80 bg-white/95 p-8 shadow-2xl shadow-slate-900/10 backdrop-blur-xl; }
   .auth-brand { @apply flex items-center gap-3; }
@@ -225,12 +235,24 @@
   .toast { @apply max-w-sm rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs shadow-panel [animation:rise_.2s_ease]; }
   .toast.error { @apply border-rose-200 text-rose-700; }
   .drawer-backdrop { @apply fixed inset-0 z-30 bg-slate-950/30 backdrop-blur-sm; }
-  .activity-drawer { @apply fixed inset-y-0 right-0 z-40 flex w-[min(440px,94vw)] translate-x-[105%] flex-col overflow-y-auto bg-canvas p-6 shadow-2xl transition-transform duration-300; }
+  .activity-drawer { @apply fixed inset-y-0 right-0 z-40 flex w-[min(520px,96vw)] translate-x-[105%] flex-col overflow-hidden bg-canvas p-6 shadow-2xl transition-transform duration-300; }
   .activity-drawer.open { @apply translate-x-0; }
-  .drawer-head { @apply flex items-center justify-between border-b border-slate-200 pb-4; }
+  .drawer-head { @apply flex shrink-0 items-center justify-between; }
   .drawer-head h2 { @apply m-0 text-lg font-bold tracking-tight; }
   .drawer-head .icon-button { @apply text-xl text-ink-500; }
-  .usage-grid { @apply mt-5 grid grid-cols-2 gap-2.5; }
+  .drawer-actions { @apply flex items-center gap-1; }
+  .drawer-actions .admin-refresh { @apply text-ink-500; }
+  .drawer-actions .admin-refresh svg { @apply size-4; }
+  .drawer-actions .admin-refresh:disabled { @apply cursor-wait opacity-40; }
+  .admin-tabs { @apply mt-5 grid shrink-0 grid-cols-4 gap-1 rounded-xl bg-slate-200/70 p-1; }
+  .admin-tabs button { @apply cursor-pointer rounded-lg border-0 bg-transparent px-2 py-2 text-[10px] font-bold text-ink-500 transition hover:text-ink-950; }
+  .admin-tabs button.active { @apply bg-white text-brand-700 shadow-sm ring-1 ring-slate-200/70; }
+  .admin-panels { @apply mt-4 min-h-0 flex-1 overflow-hidden; }
+  .admin-panel { @apply hidden h-full overflow-y-auto pb-4 pr-1 [scrollbar-width:thin]; }
+  .admin-panel.active { @apply block; }
+  .admin-panel[aria-busy="true"] { @apply cursor-wait opacity-60; }
+  .admin-panel-error { @apply mb-3 mt-0 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-[10px] font-medium text-rose-700; }
+  .usage-grid { @apply grid grid-cols-2 gap-2.5; }
   .usage-grid article { @apply rounded-xl border border-slate-200 bg-white p-3.5; }
   .usage-grid span, .usage-grid small { @apply block text-[9px] text-ink-500; }
   .usage-grid strong { @apply my-1 block text-xl font-extrabold tracking-tight; }
@@ -306,6 +328,7 @@
 }
 
 @keyframes loading { from { transform: translateX(-120%); } to { transform: translateX(260%); } }
+@keyframes spin { to { transform: rotate(360deg); } }
 @keyframes pulse { 50% { opacity: .35; } }
 @keyframes rise { from { opacity: 0; transform: translateY(7px); } }
 @keyframes bounce { 50% { transform: translateY(-5px); opacity: .55; } }

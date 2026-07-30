@@ -1,6 +1,9 @@
 const elements = {
   appShell: document.querySelector('#appShell'),
   authGate: document.querySelector('#authGate'),
+  startupScreen: document.querySelector('#startupScreen'),
+  startupCopy: document.querySelector('#startupCopy'),
+  startupRetry: document.querySelector('#startupRetry'),
   loginForm: document.querySelector('#loginForm'),
   loginEmail: document.querySelector('#loginEmail'),
   loginPassword: document.querySelector('#loginPassword'),
@@ -27,6 +30,7 @@ const elements = {
   questionInput: document.querySelector('#questionInput'),
   sendButton: document.querySelector('#sendButton'),
   activityDrawer: document.querySelector('#activityDrawer'),
+  adminRefresh: document.querySelector('#refreshActivity'),
   drawerBackdrop: document.querySelector('#drawerBackdrop'),
   imageViewer: document.querySelector('#imageViewer'),
   imageViewerImage: document.querySelector('#imageViewerImage'),
@@ -48,6 +52,8 @@ const state = {
   activeConversationId: null,
   busy: false,
   pollTimer: null,
+  adminSection: 'overview',
+  adminLoaded: new Set(),
 };
 
 const numberFormatter = new Intl.NumberFormat();
@@ -58,14 +64,31 @@ function isAdmin() {
   return state.user?.role === 'admin';
 }
 
+function showStartup(message = 'Checking your secure session…', error = false) {
+  elements.appShell.hidden = true;
+  elements.authGate.hidden = true;
+  elements.startupScreen.hidden = false;
+  elements.startupCopy.textContent = message;
+  elements.startupRetry.hidden = !error;
+  elements.startupScreen.querySelector('.startup-card').classList.toggle('error', error);
+}
+
 function showLogin(message = '') {
   clearTimeout(state.pollTimer);
   state.user = null;
   state.documents = [];
   state.conversations = [];
   state.activeConversationId = null;
+  state.adminLoaded.clear();
   elements.appShell.hidden = true;
+  elements.startupScreen.hidden = true;
   elements.authGate.hidden = false;
+  elements.activityDrawer.classList.remove('open');
+  elements.activityDrawer.setAttribute('aria-hidden', 'true');
+  elements.drawerBackdrop.hidden = true;
+  elements.imageViewer.hidden = true;
+  elements.imageViewerImage.removeAttribute('src');
+  document.body.style.overflow = '';
   elements.loginError.hidden = !message;
   elements.loginError.textContent = message;
   elements.loginPassword.value = '';
@@ -83,8 +106,9 @@ async function apiFetch(input, init) {
 
 async function enterApplication(user) {
   state.user = user;
+  state.adminLoaded.clear();
+  showStartup('Loading your workspace…');
   elements.authGate.hidden = true;
-  elements.appShell.hidden = false;
   elements.currentUser.textContent = `${user.email} · ${user.role}`;
   elements.uploadZone.hidden = !isAdmin();
   document.querySelector('#activityButton').hidden = !isAdmin();
@@ -92,8 +116,9 @@ async function enterApplication(user) {
     loadDocuments(),
     loadConversations(),
     checkHealth(),
-    isAdmin() ? loadActivity() : Promise.resolve(),
   ]);
+  elements.startupScreen.hidden = true;
+  elements.appShell.hidden = false;
 }
 
 function escapeHtml(value) {
@@ -649,7 +674,7 @@ async function submitAnswerFeedback(widget, payload) {
     : 'Thanks—the answer was sent for administrator review.');
 }
 
-function renderActivity(usage, logs) {
+function renderUsage(usage) {
   const totals = usage.totals || {};
   document.querySelector('#usageTotal').textContent = numberFormatter.format(totals.total_tokens || 0);
   document.querySelector('#usageRequests').textContent = numberFormatter.format(totals.requests || 0);
@@ -665,7 +690,9 @@ function renderActivity(usage, logs) {
       <div class="model-bar"><i style="width:${Math.max(3, Number(item.total_tokens) / maxTokens * 100)}%"></i></div>
     </article>
   `).join('') : '<div class="empty-docs">Usage appears after the first indexed document or answer.</div>';
+}
 
+function renderLogs(logs) {
   document.querySelector('#logList').innerHTML = logs.length ? logs.map((entry) => `
     <article class="log-entry">
       <i class="log-level ${entry.level}"></i>
@@ -737,26 +764,72 @@ async function loadUsers() {
   renderUsers();
 }
 
-async function loadActivity() {
+function setAdminSection(section) {
+  const safeSection = ['overview', 'quality', 'users', 'logs'].includes(section)
+    ? section
+    : 'overview';
+  state.adminSection = safeSection;
+  document.querySelectorAll('[data-admin-tab]').forEach((tab) => {
+    tab.classList.toggle('active', tab.dataset.adminTab === safeSection);
+  });
+  document.querySelectorAll('[data-admin-panel]').forEach((panel) => {
+    panel.classList.toggle('active', panel.dataset.adminPanel === safeSection);
+  });
+  return safeSection;
+}
+
+function adminPanel(section) {
+  return document.querySelector(`[data-admin-panel="${section}"]`);
+}
+
+async function fetchAdminJson(url, fallbackMessage) {
+  const response = await apiFetch(url);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || fallbackMessage);
+  return data;
+}
+
+async function loadAdminSection(section = state.adminSection, force = false) {
   if (!isAdmin()) return;
+  const safeSection = setAdminSection(section);
+  if (!force && state.adminLoaded.has(safeSection)) return;
+  const panel = adminPanel(safeSection);
+  const errorNode = panel.querySelector('[data-admin-error]');
+  panel.setAttribute('aria-busy', 'true');
+  errorNode.hidden = true;
+  if (state.adminSection === safeSection) elements.adminRefresh.disabled = true;
   try {
-    const [usageResponse, logsResponse, qualityResponse] = await Promise.all([
-      apiFetch('/api/usage?days=30'),
-      apiFetch('/api/logs?limit=80'),
-      apiFetch('/api/admin/quality?limit=30'),
-    ]);
-    if (!usageResponse.ok || !logsResponse.ok || !qualityResponse.ok) {
-      throw new Error('Activity data could not be loaded.');
+    if (safeSection === 'overview') {
+      renderUsage(await fetchAdminJson('/api/usage?days=30', 'Usage data could not be loaded.'));
     }
-    const [usage, logs, quality] = await Promise.all([
-      usageResponse.json(), logsResponse.json(), qualityResponse.json(),
-    ]);
-    renderActivity(usage, logs.logs);
-    renderQuality(quality);
-    await loadUsers();
+    if (safeSection === 'quality') {
+      renderQuality(await fetchAdminJson('/api/admin/quality?limit=30', 'Quality data could not be loaded.'));
+    }
+    if (safeSection === 'users') {
+      await loadUsers();
+    }
+    if (safeSection === 'logs') {
+      const data = await fetchAdminJson('/api/logs?limit=80', 'Application logs could not be loaded.');
+      renderLogs(data.logs || []);
+    }
+    state.adminLoaded.add(safeSection);
   } catch (error) {
-    if (elements.activityDrawer.classList.contains('open')) toast(error.message, 'error');
+    errorNode.textContent = error.message;
+    errorNode.hidden = false;
+    if (elements.activityDrawer.classList.contains('open') && state.user) {
+      toast(error.message, 'error');
+    }
+  } finally {
+    panel.removeAttribute('aria-busy');
+    if (state.adminSection === safeSection) elements.adminRefresh.disabled = false;
   }
+}
+
+function loadActivity() {
+  if (!isAdmin()) return Promise.resolve();
+  ['overview', 'quality', 'users', 'logs'].forEach((section) => state.adminLoaded.delete(section));
+  if (!elements.activityDrawer.classList.contains('open')) return Promise.resolve();
+  return loadAdminSection(state.adminSection, true);
 }
 
 function openActivity() {
@@ -764,7 +837,7 @@ function openActivity() {
   elements.activityDrawer.classList.add('open');
   elements.activityDrawer.setAttribute('aria-hidden', 'false');
   elements.drawerBackdrop.hidden = false;
-  loadActivity();
+  loadAdminSection(state.adminSection);
 }
 
 function closeActivity() {
@@ -792,6 +865,11 @@ function closeImageViewer() {
 document.querySelectorAll('[data-sidebar-tab]').forEach((button) => button.addEventListener('click', () => {
   document.querySelectorAll('[data-sidebar-tab]').forEach((tab) => tab.classList.toggle('active', tab === button));
   document.querySelectorAll('[data-sidebar-panel]').forEach((panel) => panel.classList.toggle('active', panel.dataset.sidebarPanel === button.dataset.sidebarTab));
+}));
+
+document.querySelectorAll('[data-admin-tab]').forEach((button) => button.addEventListener('click', () => {
+  const section = setAdminSection(button.dataset.adminTab);
+  loadAdminSection(section);
 }));
 
 elements.fileInput.addEventListener('change', () => uploadFile(elements.fileInput.files[0]));
@@ -917,7 +995,7 @@ document.querySelector('#activityClose').addEventListener('click', closeActivity
 document.querySelector('#drawerBackdrop').addEventListener('click', closeActivity);
 document.querySelector('#imageViewerClose').addEventListener('click', closeImageViewer);
 elements.imageViewer.addEventListener('click', (event) => { if (event.target === elements.imageViewer) closeImageViewer(); });
-document.querySelector('#refreshActivity').addEventListener('click', loadActivity);
+elements.adminRefresh.addEventListener('click', () => loadAdminSection(state.adminSection, true));
 document.querySelector('#menuButton').addEventListener('click', () => elements.sidebar.classList.add('open'));
 document.querySelector('#sidebarClose').addEventListener('click', () => elements.sidebar.classList.remove('open'));
 document.addEventListener('keydown', (event) => {
@@ -1027,15 +1105,20 @@ elements.qualityReviewList.addEventListener('click', async (event) => {
 });
 
 async function initializeAuthentication() {
-  await checkHealth();
+  showStartup();
   try {
-    const response = await fetch('/api/auth/me');
-    if (!response.ok) return showLogin();
+    const response = await fetch('/api/auth/me', { headers: { Accept: 'application/json' } });
+    if (response.status === 401) return showLogin();
+    if (!response.ok) throw new Error('The application services are not ready yet.');
     const { user } = await response.json();
     return enterApplication(user);
   } catch {
-    return showLogin('The authentication service is unavailable.');
+    return showStartup(
+      'CiteCanvas could not verify your session. Check the application service and try again.',
+      true,
+    );
   }
 }
 
+elements.startupRetry.addEventListener('click', initializeAuthentication);
 initializeAuthentication();

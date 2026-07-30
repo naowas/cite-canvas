@@ -12,7 +12,17 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <main class="auth-gate" id="authGate">
+  <main class="startup-screen" id="startupScreen">
+    <section class="startup-card">
+      <img src="/logo.svg" alt="">
+      <div class="startup-spinner" aria-hidden="true"></div>
+      <strong>Preparing CiteCanvas</strong>
+      <span id="startupCopy" role="status" aria-live="polite">Checking your secure session…</span>
+      <button type="button" id="startupRetry" hidden>Try again</button>
+    </section>
+  </main>
+
+  <main class="auth-gate" id="authGate" hidden>
     <section class="auth-card">
       <div class="auth-brand"><img src="/logo.svg" alt=""><div><strong>CiteCanvas</strong><span>Protected knowledge assistant</span></div></div>
       <div class="auth-copy">
@@ -90,7 +100,7 @@
         </div>
         <span class="current-user" id="currentUser"></span>
         <button class="text-button activity-button" id="activityButton" hidden>
-          <svg viewBox="0 0 24 24"><path d="M4 18V9m5 9V5m6 13v-7m5 7V3"/></svg> Activity
+          <svg viewBox="0 0 24 24"><path d="M4 18V9m5 9V5m6 13v-7m5 7V3"/></svg> Admin
         </button>
         <button class="text-button" id="newChatButton">
           <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg> New chat
@@ -135,50 +145,80 @@
     </main>
   </div>
   <div class="drawer-backdrop" id="drawerBackdrop" hidden></div>
-  <aside class="activity-drawer" id="activityDrawer" aria-label="Activity, quality, and token usage" aria-hidden="true">
+  <aside class="activity-drawer" id="activityDrawer" aria-label="Administration" aria-hidden="true">
     <header class="drawer-head">
-      <div><p class="eyebrow">Observability</p><h2>Activity & quality</h2></div>
-      <button class="icon-button" id="activityClose" aria-label="Close activity panel">×</button>
-    </header>
-    <section class="usage-grid">
-      <article><span>Total tokens</span><strong id="usageTotal">0</strong><small>Last 30 days</small></article>
-      <article><span>API requests</span><strong id="usageRequests">0</strong><small>Chat + embedding</small></article>
-      <article><span>Input tokens</span><strong id="usageInput">0</strong><small id="usageCached">0 cached</small></article>
-      <article><span>Output tokens</span><strong id="usageOutput">0</strong><small id="usageLatency">0 ms average</small></article>
-    </section>
-    <section class="usage-section">
-      <div class="section-title"><h3>Usage by model</h3><span>30 days</span></div>
-      <div class="model-usage" id="modelUsage"></div>
-    </section>
-    <section class="usage-section quality-section">
-      <div class="section-title"><h3>Answer quality</h3><span>Feedback loop</span></div>
-      <div class="quality-grid">
-        <article><span>Satisfaction</span><strong id="qualitySatisfaction">0%</strong></article>
-        <article><span>Helpful</span><strong id="qualityHelpful">0</strong></article>
-        <article><span>Needs review</span><strong id="qualityPending">0</strong></article>
-        <article><span>Eval cases</span><strong id="qualityEvalCases">0</strong></article>
+      <div><p class="eyebrow">Administration</p><h2>Admin center</h2></div>
+      <div class="drawer-actions">
+        <button class="icon-button admin-refresh" id="refreshActivity" aria-label="Refresh current admin section" title="Refresh">
+          <svg viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5M6.1 9a7 7 0 0 1 11.4-2L20 9M4 15l2.5 2a7 7 0 0 0 11.4-2"/></svg>
+        </button>
+        <button class="icon-button" id="activityClose" aria-label="Close admin center">×</button>
       </div>
-      <div class="section-title quality-subtitle"><h3>Review queue</h3><span>Oldest first</span></div>
-      <div class="quality-review-list" id="qualityReviewList"></div>
-      <div class="section-title quality-subtitle"><h3>Evaluation dataset</h3><span>Reviewed examples</span></div>
-      <div class="eval-case-list" id="evalCaseList"></div>
-      <div class="section-title quality-subtitle"><h3>Evaluation runs</h3><span>Baseline or live</span></div>
-      <div class="eval-run-list" id="evalRunList"></div>
-    </section>
-    <section class="usage-section user-admin-section">
-      <div class="section-title"><h3>Authorized users</h3><span>Admin only</span></div>
-      <form class="user-create-form" id="userCreateForm">
-        <input id="newUserEmail" type="email" autocomplete="off" placeholder="user@example.com" aria-label="New user email" required>
-        <input id="newUserPassword" type="password" autocomplete="new-password" minlength="12" placeholder="Temporary password (12+ characters)" aria-label="New user password" required>
-        <select id="newUserRole" aria-label="New user role"><option value="user">User</option><option value="admin">Admin</option></select>
-        <button type="submit">Add user</button>
-      </form>
-      <div class="user-list" id="userList"></div>
-    </section>
-    <section class="usage-section log-section">
-      <div class="section-title"><h3>Application log</h3><button id="refreshActivity">Refresh</button></div>
-      <div class="log-list" id="logList"></div>
-    </section>
+    </header>
+
+    <nav class="admin-tabs" aria-label="Admin sections">
+      <button class="active" type="button" data-admin-tab="overview">Overview</button>
+      <button type="button" data-admin-tab="quality">Quality</button>
+      <button type="button" data-admin-tab="users">Users</button>
+      <button type="button" data-admin-tab="logs">Logs</button>
+    </nav>
+
+    <div class="admin-panels">
+      <section class="admin-panel active" data-admin-panel="overview">
+        <p class="admin-panel-error" data-admin-error hidden></p>
+        <section class="usage-grid">
+          <article><span>Total tokens</span><strong id="usageTotal">0</strong><small>Last 30 days</small></article>
+          <article><span>API requests</span><strong id="usageRequests">0</strong><small>Chat + embedding</small></article>
+          <article><span>Input tokens</span><strong id="usageInput">0</strong><small id="usageCached">0 cached</small></article>
+          <article><span>Output tokens</span><strong id="usageOutput">0</strong><small id="usageLatency">0 ms average</small></article>
+        </section>
+        <section class="usage-section">
+          <div class="section-title"><h3>Usage by model</h3><span>30 days</span></div>
+          <div class="model-usage" id="modelUsage"></div>
+        </section>
+      </section>
+
+      <section class="admin-panel" data-admin-panel="quality">
+        <p class="admin-panel-error" data-admin-error hidden></p>
+        <section class="quality-section">
+          <div class="section-title"><h3>Answer quality</h3><span>Feedback loop</span></div>
+          <div class="quality-grid">
+            <article><span>Satisfaction</span><strong id="qualitySatisfaction">0%</strong></article>
+            <article><span>Helpful</span><strong id="qualityHelpful">0</strong></article>
+            <article><span>Needs review</span><strong id="qualityPending">0</strong></article>
+            <article><span>Eval cases</span><strong id="qualityEvalCases">0</strong></article>
+          </div>
+          <div class="section-title quality-subtitle"><h3>Review queue</h3><span>Oldest first</span></div>
+          <div class="quality-review-list" id="qualityReviewList"></div>
+          <div class="section-title quality-subtitle"><h3>Evaluation dataset</h3><span>Reviewed examples</span></div>
+          <div class="eval-case-list" id="evalCaseList"></div>
+          <div class="section-title quality-subtitle"><h3>Evaluation runs</h3><span>Baseline or live</span></div>
+          <div class="eval-run-list" id="evalRunList"></div>
+        </section>
+      </section>
+
+      <section class="admin-panel" data-admin-panel="users">
+        <p class="admin-panel-error" data-admin-error hidden></p>
+        <section class="user-admin-section">
+          <div class="section-title"><h3>Authorized users</h3><span>Admin only</span></div>
+          <form class="user-create-form" id="userCreateForm">
+            <input id="newUserEmail" type="email" autocomplete="off" placeholder="user@example.com" aria-label="New user email" required>
+            <input id="newUserPassword" type="password" autocomplete="new-password" minlength="12" placeholder="Temporary password (12+ characters)" aria-label="New user password" required>
+            <select id="newUserRole" aria-label="New user role"><option value="user">User</option><option value="admin">Admin</option></select>
+            <button type="submit">Add user</button>
+          </form>
+          <div class="user-list" id="userList"></div>
+        </section>
+      </section>
+
+      <section class="admin-panel" data-admin-panel="logs">
+        <p class="admin-panel-error" data-admin-error hidden></p>
+        <section class="log-section">
+          <div class="section-title"><h3>Application log</h3><span>Latest 80 events</span></div>
+          <div class="log-list" id="logList"></div>
+        </section>
+      </section>
+    </div>
   </aside>
   <div class="image-viewer" id="imageViewer" role="dialog" aria-modal="true" aria-labelledby="imageViewerTitle" hidden>
     <section class="image-viewer-panel">
