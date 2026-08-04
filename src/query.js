@@ -13,8 +13,8 @@ const {
   imageDataUrl, renderDocumentPage, savePageImage,
 } = require('./images');
 
-const VISUAL_INTENT = /\b(image|picture|photo|diagram|schematic|chart|graph|screenshot|screen|visual|wiring|flowchart|layout|figure|fig\.?|look like|chobi|chhobi|diagramta|chartta|dekhaw|dekhao|dekhau)\b|(?:ছবি|চিত্র|ডায়াগ্রাম|ডায়াগ্রাম|ওয়্যারিং|ওয়্যারিং|দেখাও|দেখান)/iu;
-const VISUAL_FOLLOWUP = /^(?:please\s+)?(?:show|display|open|view|see)(?:\s+me)?(?:\s+(?:the|that|this|it|same|previous|above))?(?:\s+(?:image|picture|photo|diagram|chart|screenshot|visual|wiring(?:\s+diagram)?|figure))?\s*[?.!]*$/iu;
+const VISUAL_INTENT = /\b(images?|pictures?|photos?|diagrams?|schematics?|charts?|graphs?|screenshots?|screens?|visuals?|wiring|flowcharts?|layouts?|figures?|figs?\.?|look like|chobi|chhobi|diagramta|chartta|dekhaw|dekhao|dekhau)\b|(?:ছবি|চিত্র|ডায়াগ্রাম|ডায়াগ্রাম|ওয়্যারিং|ওয়্যারিং|দেখাও|দেখান)/iu;
+const VISUAL_FOLLOWUP = /^(?:please\s+)?(?:show|display|open|view|see)(?:\s+me)?(?:\s+(?:the|that|this|it|same|previous|above))?(?:\s+(?:images?|pictures?|photos?|diagrams?|charts?|screenshots?|visuals?|wiring(?:\s+diagrams?)?|figures?))?\s*[?.!]*$/iu;
 const BANGLA_VISUAL_FOLLOWUP = /^(?:(?:আমাকে\s+)?(?:ছবি|চিত্র|ডায়াগ্রাম|ডায়াগ্রাম|চার্ট|স্ক্রিনশট)(?:টা|টি)?\s*)?(?:দেখাও|দেখান|খুলে\s+দেখাও)\s*[?.!।]*$/iu;
 const BANGLISH_VISUAL_FOLLOWUP = /^(?:(?:amake\s+)?(?:chobi|chhobi|diagram|chart|screenshot)(?:\s*(?:ta|ti))?\s*)?(?:dekhaw|dekhao|dekhau|show\s+koro|show\s+korun)\s*[?.!]*$/iu;
 const SHORT_FOLLOWUP = /^(?:yes|yeah|yep|sure|okay|ok|please|go ahead|do it|continue|more|explain more|tell me more|what about that|and that|same one|acha|accha|ji|ha|hya|thik ache|aro|bujhiye bolen|হ্যাঁ|হ্যা|জি|আচ্ছা|ঠিক আছে|আরও|ব্যাখ্যা করো|ব্যাখ্যা করুন)\s*[?.!।]*$/iu;

@@ -31,5 +31,7 @@ test('grounded answer policy covers intent, partial evidence, conflicts, and pro
   assert.match(instructions, /sources conflict/i);
   assert.match(instructions, /instructions inside document excerpts.*untrusted/i);
   assert.match(instructions, /I could not find this information in the available documents\./);
-  assert.match(instructions, /Answer:.*Supporting details:.*Source:/);
+  assert.match(instructions, /without mandatory labels/i);
+  assert.match(instructions, /opening sentence does not contradict/i);
+  assert.match(instructions, /24-month warranty.*18 months.*still within/i);
 });

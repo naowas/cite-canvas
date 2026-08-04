@@ -46,6 +46,7 @@ test('page fusion respects semantic rerank order over the hybrid score', () => {
 
 test('visual follow-ups are detected and contextualized with recent conversation', () => {
   assert.equal(isVisualFollowup('show image'), true);
+  assert.equal(isVisualFollowup('show images'), true);
   assert.equal(isVisualFollowup('Explain the complete refund policy in detail'), false);
   const query = contextualizeQuestion('show the wiring diagram', [
     { role: 'user', content: 'How do I wire a GPS tracker on a bike?' },
@@ -134,6 +135,8 @@ test('ambiguous text terms do not trigger visual retrieval', () => {
   assert.equal(isVisualIntent('Show the refund policy'), false);
   assert.equal(isVisualIntent('Where can I see account status?'), false);
   assert.equal(isVisualIntent('Show the wiring diagram'), true);
+  assert.equal(isVisualIntent('give reference images'), true);
+  assert.equal(isVisualIntent('show the installation photos'), true);
   assert.equal(isVisualIntent('What does the dashboard look like?'), true);
 });
 
