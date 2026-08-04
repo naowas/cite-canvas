@@ -2,7 +2,7 @@ const { randomUUID } = require('node:crypto');
 const { pool } = require('./db');
 const { config } = require('./config');
 const {
-  embedTexts, selectAnswerImages, streamGroundedAnswer,
+  embedTexts, rerankCandidates, selectAnswerImages, streamGroundedAnswer,
 } = require('./openai');
 const {
   answerCacheKey, getCachedAnswer, getCachedEmbedding, setCachedEmbedding,
@@ -106,6 +106,38 @@ function numeric(value, fallback = 0) {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+function compareRankedSources(left, right) {
+  const leftRank = numeric(left.rerank_rank, Number.POSITIVE_INFINITY);
+  const rightRank = numeric(right.rerank_rank, Number.POSITIVE_INFINITY);
+  return leftRank - rightRank
+    || numeric(right.retrieval_score) - numeric(left.retrieval_score)
+    || numeric(right.similarity) - numeric(left.similarity);
+}
+
+function applyRerankRanking(rows, rankings) {
+  const byId = new Map(rows.map((row) => [String(row.id), row]));
+  const seen = new Set();
+  const ordered = [];
+
+  (rankings || []).forEach((ranking) => {
+    const id = String(ranking?.id || '');
+    if (!byId.has(id) || seen.has(id)) return;
+    seen.add(id);
+    ordered.push({
+      ...byId.get(id),
+      rerank_rank: ordered.length + 1,
+      rerank_score: Math.max(0, Math.min(1, numeric(ranking.score))),
+    });
+  });
+
+  rows.forEach((row) => {
+    const id = String(row.id);
+    if (seen.has(id)) return;
+    ordered.push({ ...row, rerank_rank: ordered.length + 1, rerank_score: 0 });
+  });
+  return ordered;
+}
+
 function collapseSourcesByPage(rows, limit = config.retrievalLimit, visualIntent = false) {
   const groups = new Map();
   rows.forEach((row, order) => {
@@ -115,10 +147,7 @@ function collapseSourcesByPage(rows, limit = config.retrievalLimit, visualIntent
   });
 
   return [...groups.values()].map((group) => {
-    const ranked = [...group.rows].sort((left, right) => (
-      numeric(right.retrieval_score) - numeric(left.retrieval_score)
-      || numeric(right.similarity) - numeric(left.similarity)
-    ));
+    const ranked = [...group.rows].sort(compareRankedSources);
     const best = ranked[0];
     const bestText = ranked.find((row) => row.source_kind === 'text');
     const bestVisual = ranked.find((row) => row.source_kind === 'visual');
@@ -132,6 +161,9 @@ function collapseSourcesByPage(rows, limit = config.retrievalLimit, visualIntent
       : null;
     const retrievalScore = Math.max(...ranked.map((row) => numeric(row.retrieval_score)));
     const visualBoost = visualIntent && (bestVisual || imageRow.image_storage_path) ? 0.008 : 0;
+    const rerankRanks = ranked.map((row) => numeric(
+      row.rerank_rank, Number.POSITIVE_INFINITY,
+    )).filter(Number.isFinite);
 
     return {
       ...best,
@@ -144,12 +176,12 @@ function collapseSourcesByPage(rows, limit = config.retrievalLimit, visualIntent
         : bestText?.source_kind || best.source_kind,
       similarity: Math.max(...ranked.map((row) => numeric(row.similarity))),
       retrieval_score: retrievalScore + visualBoost,
+      rerank_rank: rerankRanks.length ? Math.min(...rerankRanks) : undefined,
+      rerank_score: Math.max(...ranked.map((row) => numeric(row.rerank_score))),
       _order: group.order,
     };
   }).sort((left, right) => (
-    numeric(right.retrieval_score) - numeric(left.retrieval_score)
-    || numeric(right.similarity) - numeric(left.similarity)
-    || left._order - right._order
+    compareRankedSources(left, right) || left._order - right._order
   )).slice(0, limit).map(({ _order, ...source }) => source);
 }
 
@@ -457,7 +489,55 @@ async function retrieveSources(question, conversationId = null, history = []) {
     LIMIT $3
   `, [vector, config.minSimilarity, candidateLimit, lexicalQuery, visualIntent]);
 
-  let sources = collapseSourcesByPage(rows, config.retrievalLimit, visualIntent);
+  let rankedRows = rows;
+  let reranked = false;
+  if (config.rerankEnabled && rows.length > 1) {
+    const rerankPool = rows.slice(0, config.rerankCandidateLimit);
+    try {
+      const rerank = await rerankCandidates({
+        question: retrievalQuestion,
+        candidates: rerankPool,
+      });
+      rankedRows = [
+        ...applyRerankRanking(rerankPool, rerank.rankings),
+        ...rows.slice(rerankPool.length).map((row, index) => ({
+          ...row,
+          rerank_rank: rerankPool.length + index + 1,
+          rerank_score: 0,
+        })),
+      ];
+      reranked = true;
+      await recordUsage({
+        kind: 'rerank',
+        model: rerank.model,
+        usage: rerank.usage,
+        conversationId,
+        durationMs: rerank.durationMs,
+      }).catch(async (error) => {
+        await logEvent('warning', 'retrieval.rerank_usage_failed', 'Reranking completed but its usage could not be recorded.', {
+          conversationId,
+          model: rerank.model,
+          error: String(error.message || error).slice(0, 500),
+        });
+      });
+      await logEvent('info', 'retrieval.rerank_completed', 'Semantic candidate reranking completed.', {
+        conversationId,
+        model: rerank.model,
+        candidateCount: rerankPool.length,
+      });
+    } catch (error) {
+      rankedRows = rows;
+      reranked = false;
+      await logEvent('warning', 'retrieval.rerank_failed', 'Semantic reranking failed; hybrid ranking was retained.', {
+        conversationId,
+        model: config.rerankModel,
+        candidateCount: rerankPool.length,
+        error: String(error.message || error).slice(0, 500),
+      });
+    }
+  }
+
+  let sources = collapseSourcesByPage(rankedRows, config.retrievalLimit, visualIntent);
   sources = visualIntent
     ? await ensureVisualSourceImages(sources)
     : await hydrateSourceImages(sources);
@@ -465,6 +545,7 @@ async function retrieveSources(question, conversationId = null, history = []) {
     conversationId,
     visualIntent,
     candidateCount: rows.length,
+    reranked,
     sourceCount: sources.length,
     pages: sources.map((source) => `${source.document_name}:${source.page_number}`),
   });
@@ -536,6 +617,7 @@ async function prepareAnswer(question, history, conversationId = null) {
 }
 
 module.exports = {
+  applyRerankRanking,
   collapseSourcesByPage,
   contextualizeQuestion,
   isContextDependentFollowup,

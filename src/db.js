@@ -271,7 +271,7 @@ async function initDb() {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS rag_usage_events (
       id BIGSERIAL PRIMARY KEY,
-      kind TEXT NOT NULL CHECK (kind IN ('chat', 'embedding', 'vision')),
+      kind TEXT NOT NULL CHECK (kind IN ('chat', 'embedding', 'rerank', 'vision')),
       model TEXT NOT NULL,
       document_id UUID REFERENCES rag_documents(id) ON DELETE SET NULL,
       conversation_id UUID REFERENCES rag_conversations(id) ON DELETE SET NULL,
@@ -289,7 +289,7 @@ async function initDb() {
   await pool.query(`ALTER TABLE rag_usage_events DROP CONSTRAINT IF EXISTS rag_usage_events_kind_check`);
   await pool.query(`
     ALTER TABLE rag_usage_events ADD CONSTRAINT rag_usage_events_kind_check
-    CHECK (kind IN ('chat', 'embedding', 'vision'))
+    CHECK (kind IN ('chat', 'embedding', 'rerank', 'vision'))
   `);
 
   await pool.query(`

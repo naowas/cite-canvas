@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
+  applyRerankRanking,
   collapseSourcesByPage,
   contextualizeQuestion,
   isContextDependentFollowup,
@@ -10,6 +11,38 @@ const {
   normalizeQuestion,
   reviewedCaseSimilarity,
 } = require('../src/query');
+
+test('semantic reranking reorders known candidates and safely appends omissions', () => {
+  const rows = [
+    { id: 'chunk-a', content: 'Broadly similar.', retrieval_score: 0.04 },
+    { id: 'chunk-b', content: 'Direct answer.', retrieval_score: 0.03 },
+    { id: 'chunk-c', content: 'Supporting detail.', retrieval_score: 0.02 },
+  ];
+  const reranked = applyRerankRanking(rows, [
+    { id: 'chunk-b', score: 0.97 },
+    { id: 'unknown', score: 1 },
+    { id: 'chunk-b', score: 0.5 },
+    { id: 'chunk-c', score: 0.7 },
+  ]);
+
+  assert.deepEqual(reranked.map((row) => row.id), ['chunk-b', 'chunk-c', 'chunk-a']);
+  assert.deepEqual(reranked.map((row) => row.rerank_rank), [1, 2, 3]);
+  assert.deepEqual(reranked.map((row) => row.rerank_score), [0.97, 0.7, 0]);
+});
+
+test('page fusion respects semantic rerank order over the hybrid score', () => {
+  const sources = collapseSourcesByPage([{
+    id: 'hybrid-first', document_id: 'doc-1', document_name: 'Guide.pdf',
+    page_number: 2, source_kind: 'text', content: 'Broad match.',
+    similarity: 0.9, retrieval_score: 0.05, rerank_rank: 2, rerank_score: 0.4,
+  }, {
+    id: 'semantic-first', document_id: 'doc-1', document_name: 'Guide.pdf',
+    page_number: 9, source_kind: 'text', content: 'Directly answers the question.',
+    similarity: 0.7, retrieval_score: 0.03, rerank_rank: 1, rerank_score: 0.95,
+  }], 2, false);
+
+  assert.deepEqual(sources.map((source) => source.page_number), [9, 2]);
+});
 
 test('visual follow-ups are detected and contextualized with recent conversation', () => {
   assert.equal(isVisualFollowup('show image'), true);

@@ -22,6 +22,7 @@ const boolFromEnv = (name, fallback) => {
 
 const chatModel = process.env.OPENAI_CHAT_MODEL || 'gpt-5.4-mini';
 const visionModel = process.env.OPENAI_VISION_MODEL || chatModel;
+const rerankModel = process.env.OPENAI_RERANK_MODEL || chatModel;
 
 const config = {
   port: intFromEnv('PORT', 3000),
@@ -30,6 +31,10 @@ const config = {
   chunkOverlap: intFromEnv('CHUNK_OVERLAP', 240),
   retrievalLimit: intFromEnv('RETRIEVAL_LIMIT', 8),
   retrievalCandidateMultiplier: intFromEnv('RETRIEVAL_CANDIDATE_MULTIPLIER', 5),
+  rerankEnabled: boolFromEnv('RERANK_ENABLED', true),
+  rerankModel,
+  rerankCandidateLimit: Math.max(2, intFromEnv('RERANK_CANDIDATE_LIMIT', 24)),
+  rerankExcerptChars: Math.max(200, intFromEnv('RERANK_EXCERPT_CHARS', 2400)),
   minSimilarity: floatFromEnv('MIN_SIMILARITY', 0.25),
   chatModel,
   visionModel,

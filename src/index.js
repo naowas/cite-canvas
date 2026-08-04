@@ -732,6 +732,8 @@ async function start() {
       chatModel: config.chatModel,
       visionModel: config.visionModel,
       embeddingModel: config.embeddingModel,
+      rerankModel: config.rerankModel,
+      rerankEnabled: config.rerankEnabled,
     },
   });
   if (/^lerd-/i.test(String(target.host || ''))) {
@@ -777,6 +779,8 @@ async function start() {
     await logEvent('info', 'application.started', 'CiteCanvas application started.', {
       chatModel: config.chatModel,
       visionModel: config.visionModel,
+      rerankModel: config.rerankModel,
+      rerankEnabled: config.rerankEnabled,
     });
     startupState.status = 'ready';
     startupState.phase = 'ready';
